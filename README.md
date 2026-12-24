@@ -6,8 +6,9 @@ file with the decisions behind the code.
 | Tag | What it is | Lessons |
 |---|---|---|
 | `todo-1` | [To-do app](./todo), step 1: plain `node:http`, no packages, tasks in memory | HTTP server from scratch (NODE.09) |
+| `todo-2` | [To-do app](./todo), step 2: the tasks move into MongoDB | MongoDB (DB.10) |
 
-More steps are coming: the to-do app moves to MongoDB, then to Express. After it come a café and a blog.
+More steps are coming: the to-do app moves to Express. After it come a café and a blog.
 
 ## Getting the version a lesson describes
 
@@ -22,7 +23,9 @@ npm test
 
 (Git mentions a "detached HEAD". That's normal here: you're looking at a bookmark. `git switch main` takes you to the newest version.)
 
-You need Node.js 26.
+To see only what a step changed: `git diff todo-1 todo-2`.
+
+You need Node.js 26, and from `todo-2` on, a MongoDB. [`todo/README.md`](./todo/README.md) shows how to start one with Docker, or use Atlas.
 
 ## Licence
 

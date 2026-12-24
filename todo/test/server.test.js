@@ -2,27 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
-import path from 'node:path';
-import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { text } from 'node:stream/consumers';
-
-const file = path.join(import.meta.dirname, '../src/server.js');
-
-function start(t, env) {
-  const child = spawn(process.execPath, [file], { env: { ...process.env, ...env } });
-  t.after(() => child.kill('SIGKILL'));
-  return child;
-}
-
-async function portOf(child) {
-  const [line] = await once(child.stdout, 'data');
-  return Number(String(line).match(/:(\d+)\s*$/)[1]);
-}
+import { freshDatabase } from './helpers.js';
+import { portOf, start } from './program.js';
 
 for (const signal of ['SIGTERM', 'SIGINT']) {
   test(`${signal}: finishes the running request, then ends with 0`, async (t) => {
-    const child = start(t, { PORT: '0' });
+    const child = start(t, { PORT: '0', MONGODB_URL: freshDatabase(t).url });
     const port = await portOf(child);
     const exited = once(child, 'exit');
 
@@ -47,7 +34,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
 }
 
 test('an upload that ends after it was refused does not hold up the end', async (t) => {
-  const child = start(t, { PORT: '0' });
+  const child = start(t, { PORT: '0', MONGODB_URL: freshDatabase(t).url });
   const port = await portOf(child);
   const exited = once(child, 'exit');
 
@@ -75,8 +62,8 @@ test('a PORT that is not a port', async (t) => {
 });
 
 test('a port that is taken', async (t) => {
-  const port = String(await portOf(start(t, { PORT: '0' })));
-  const child = start(t, { PORT: port });
+  const port = String(await portOf(start(t, { PORT: '0', MONGODB_URL: freshDatabase(t).url })));
+  const child = start(t, { PORT: port, MONGODB_URL: freshDatabase(t).url });
   const [message, [code]] = await Promise.all([text(child.stderr), once(child, 'exit')]);
   assert.equal(code, 1);
   assert.match(message, /already in use/);

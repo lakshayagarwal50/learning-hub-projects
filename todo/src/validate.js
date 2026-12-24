@@ -15,7 +15,7 @@ function checkObject(body, allowed) {
 
 function checkTitle(title) {
   if (typeof title !== 'string') throw wrong('"title" must be text');
-  const clean = title.trim();
+  const clean = title.toWellFormed().trim(); // half an emoji becomes �, as it would in the database
   if (clean === '') throw wrong('"title" must not be empty');
   if ([...clean].length > MAX_TITLE) throw wrong(`"title" must have at most ${MAX_TITLE} characters`);
   return clean;

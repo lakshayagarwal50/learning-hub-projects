@@ -6,7 +6,6 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { text } from 'node:stream/consumers';
 import { startApp } from './helpers.js';
 import { createApp } from '../src/app.js';
-import { createTaskStore } from '../src/tasks.js';
 
 test('health', async (t) => {
   const { send } = await startApp(t);
@@ -172,7 +171,7 @@ test('an address with two slashes is not taken for another host', async (t) => {
 
 test('a bug after the answer has begun: the connection is cut, the server goes on', async (t) => {
   const errors = [];
-  const app = createApp({ store: createTaskStore(), logError: (err) => errors.push(err) });
+  const app = createApp({ store: {}, logError: (err) => errors.push(err) });
   const res = {
     headersSent: false,
     destroyed: false,
@@ -186,7 +185,7 @@ test('a bug after the answer has begun: the connection is cut, the server goes o
 });
 
 test('a bug in our code: 500, logged, and no details for the visitor', async (t) => {
-  const store = { ...createTaskStore(), list() { throw new Error('secret detail'); } };
+  const store = { list() { throw new Error('secret detail'); } };
   const { send, errors } = await startApp(t, { store });
   const res = await send('GET', '/tasks');
   assert.equal(res.status, 500);
@@ -197,7 +196,7 @@ test('a bug in our code: 500, logged, and no details for the visitor', async (t)
 });
 
 test('a bug after the body has been read: also 500, and logged', async (t) => {
-  const store = { ...createTaskStore(), create() { throw new Error('secret detail'); } };
+  const store = { create() { throw new Error('secret detail'); } };
   const { send, errors } = await startApp(t, { store });
   assert.equal((await send('POST', '/tasks', { title: 'a' })).status, 500);
   assert.equal(errors.length, 1);

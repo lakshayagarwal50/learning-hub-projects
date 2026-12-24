@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startApp } from './helpers.js';
-import { createTaskStore } from '../src/tasks.js';
 
 test('a new list is empty', async (t) => {
   const { send } = await startApp(t);
@@ -114,16 +113,25 @@ test('a wrong body for a missing task: the body is checked first', async (t) => 
   assert.equal((await send('PATCH', '/tasks/99', { done: true })).status, 404);
 });
 
-test('the store hands out copies: changing one does not change the list', () => {
-  const store = createTaskStore();
-  store.create({ title: 'a' }).title = 'changed';
-  store.get(1).title = 'changed';
-  store.list()[0].title = 'changed';
-  store.update(1, { done: true }).title = 'changed';
-  assert.equal(store.get(1).title, 'a');
-});
-
 test('a list is refused with a message that says why', async (t) => {
   const { send } = await startApp(t);
   assert.match((await send('POST', '/tasks', ['title'])).body.error.message, /must be a JSON object/);
+});
+
+test('ids that cannot exist: 404 for every method', async (t) => {
+  const { send } = await startApp(t);
+  await send('POST', '/tasks', { title: 'a' });
+  for (const id of ['0', '-1', '01', '1.0', '1e0', '$ne', '99999999999999999999', '%7B%22$gt%22:0%7D']) {
+    assert.equal((await send('GET', `/tasks/${id}`)).status, 404, id);
+    assert.equal((await send('PATCH', `/tasks/${id}`, { done: true })).status, 404, id);
+    assert.equal((await send('DELETE', `/tasks/${id}`)).status, 404, id);
+  }
+  assert.equal((await send('GET', '/tasks')).body[0].done, false);
+});
+
+test('half an emoji: the first answer and the stored task are the same', async (t) => {
+  const { send } = await startApp(t);
+  const created = await send('POST', '/tasks', '{"title":"\\ud83dx"}');
+  assert.equal(created.body.title, '\ufffdx');
+  assert.deepEqual((await send('GET', '/tasks/1')).body, created.body);
 });

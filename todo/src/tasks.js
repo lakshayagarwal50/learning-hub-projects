@@ -1,36 +1,51 @@
-// The to-do list itself. Knows nothing about HTTP.
+// The to-do list itself, kept in MongoDB. Knows nothing about HTTP.
 
-export function createTaskStore() {
-  const tasks = new Map(); // id → task
-  let nextId = 1; //          only ever goes up, so no id is used twice
+export function createTaskStore(db) {
+  const tasks = db.collection('tasks');
+  const counters = db.collection('counters');
+
+  // MongoDB adds 1 and tells us the result in one step, so no two tasks get the same number.
+  async function nextId() {
+    const counter = await counters.findOneAndUpdate(
+      { _id: 'tasks' },
+      { $inc: { last: 1 } },
+      { upsert: true, returnDocument: 'after' }, // upsert: the very first time, create it
+    );
+    return counter.last;
+  }
 
   return {
-    list({ done } = {}) {
-      const all = [...tasks.values()];
-      const wanted = done === undefined ? all : all.filter((task) => task.done === done);
-      return wanted.map((task) => ({ ...task })); // copies: nobody outside can change ours
+    async list({ done } = {}) {
+      const filter = done === undefined ? {} : { done };
+      const found = await tasks.find(filter).sort({ _id: 1 }).toArray();
+      return found.map(toTask);
     },
 
-    get(id) {
-      const task = tasks.get(id);
-      return task && { ...task };
+    async get(id) {
+      return toTask(await tasks.findOne({ _id: id }));
     },
 
-    create({ title }) {
-      const task = { id: nextId++, title, done: false, createdAt: new Date().toISOString() };
-      tasks.set(task.id, task);
-      return { ...task };
+    async create({ title }) {
+      const doc = { _id: await nextId(), title, done: false, createdAt: new Date() };
+      await tasks.insertOne(doc);
+      return toTask(doc);
     },
 
-    update(id, changes) {
-      const task = tasks.get(id);
-      if (!task) return undefined;
-      Object.assign(task, changes);
-      return { ...task };
+    // Finds and changes in one step. Reading first and saving later could lose somebody else's change.
+    async update(id, changes) {
+      return toTask(await tasks.findOneAndUpdate({ _id: id }, { $set: changes }, { returnDocument: 'after' }));
     },
 
-    remove(id) {
-      return tasks.delete(id); // true if it was there
+    async remove(id) {
+      const { deletedCount } = await tasks.deleteOne({ _id: id });
+      return deletedCount === 1; // true if it was there
     },
   };
+}
+
+// MongoDB calls the id _id. Our visitors don't need to know that.
+function toTask(doc) {
+  if (!doc) return undefined;
+  const { _id, ...rest } = doc;
+  return { id: _id, ...rest };
 }

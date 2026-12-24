@@ -1,4 +1,5 @@
 // Puts everything together: one function that answers one request.
+import { isUnavailable } from './database.js';
 import { HttpError, readJson, sendError, sendJson } from './http.js';
 import { createRouter } from './router.js';
 import { checkChanges, checkFilter, checkNewTask } from './validate.js';
@@ -8,26 +9,26 @@ export function createApp({ store, logError = console.error }) {
 
   router.add('GET', '/health', ({ res }) => sendJson(res, 200, { status: 'ok' }));
 
-  router.add('GET', '/tasks', ({ res, url }) => {
-    sendJson(res, 200, store.list(checkFilter(url.searchParams)));
+  router.add('GET', '/tasks', async ({ res, url }) => {
+    sendJson(res, 200, await store.list(checkFilter(url.searchParams)));
   });
 
   router.add('POST', '/tasks', async ({ req, res }) => {
-    const task = store.create(checkNewTask(await readJson(req)));
+    const task = await store.create(checkNewTask(await readJson(req)));
     sendJson(res, 201, task, { Location: `/tasks/${task.id}` });
   });
 
-  router.add('GET', '/tasks/:id', ({ res, params }) => {
-    sendJson(res, 200, store.get(toId(params.id)) ?? noSuchTask());
+  router.add('GET', '/tasks/:id', async ({ res, params }) => {
+    sendJson(res, 200, (await store.get(toId(params.id))) ?? noSuchTask());
   });
 
   router.add('PATCH', '/tasks/:id', async ({ req, res, params }) => {
-    const changes = checkChanges(await readJson(req)); // first the body, then the task:
-    sendJson(res, 200, store.update(toId(params.id), changes) ?? noSuchTask()); // no gap in between
+    const changes = checkChanges(await readJson(req)); // first the body, then the task
+    sendJson(res, 200, (await store.update(toId(params.id), changes)) ?? noSuchTask());
   });
 
-  router.add('DELETE', '/tasks/:id', ({ res, params }) => {
-    if (!store.remove(toId(params.id))) noSuchTask();
+  router.add('DELETE', '/tasks/:id', async ({ res, params }) => {
+    if (!(await store.remove(toId(params.id)))) noSuchTask();
     res.writeHead(204).end();
   });
 
@@ -43,6 +44,9 @@ export function createApp({ store, logError = console.error }) {
       if (req.destroyed && !req.complete) return;
       logError(err);
       if (res.headersSent) return res.destroy(); // too late for a proper answer
+      if (isUnavailable(err)) {
+        return sendError(res, { status: 503, code: 'database_unavailable', message: 'The database is not answering, please try again' });
+      }
       sendError(res, { status: 500, code: 'internal_error', message: 'Something went wrong on our side' });
     }
   };
