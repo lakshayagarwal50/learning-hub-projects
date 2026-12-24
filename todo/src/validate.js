@@ -1,5 +1,5 @@
 // Checks what visitors send. Returns clean data, or throws an HttpError.
-import { HttpError } from './http.js';
+import { HttpError } from './errors.js';
 
 const MAX_TITLE = 200;
 const wrong = (message) => new HttpError(400, 'invalid_task', message);
@@ -38,10 +38,9 @@ export function checkChanges(body) {
   return changes;
 }
 
-export function checkFilter(searchParams) {
-  const done = searchParams.get('done');
-  if (done === null) return {};
-  if (done !== 'true' && done !== 'false') {
+export function checkFilter({ done }) {
+  if (done === undefined) return {};
+  if (done !== 'true' && done !== 'false') { // twice (?done=true&done=true) gives a list, which is wrong, too
     throw new HttpError(400, 'invalid_filter', '"done" must be true or false');
   }
   return { done: done === 'true' };

@@ -1,11 +1,13 @@
 # To-do
 
-A small HTTP API for a to-do list, built by hand to learn what's underneath the frameworks. One dependency: `mongodb`, the official driver.
+A small HTTP API for a to-do list. It was first built by hand, to learn what's underneath the frameworks, and then rebuilt with Express.
+Two dependencies: `express`, and `mongodb`, the official driver.
 
 | Step | What it is | Git tag |
 |---|---|---|
 | To-do 1 | plain `node:http`, tasks in memory | `todo-1` |
 | To-do 2 | the same, with the tasks in MongoDB | `todo-2` |
+| To-do 3 | the same, rebuilt with Express 5 | `todo-3` |
 
 ## Start
 
@@ -47,5 +49,7 @@ usually the IP access list: your address at home changes now and then.
 
 - `RULES.md`: what it must do, including the awkward cases
 - `DECISIONS.md`: what was chosen, what was rejected, and why
-- `src/`: `server.js` starts and stops, `app.js` answers, `router.js` finds the way, `http.js` reads and writes JSON,
-  `validate.js` checks, `tasks.js` keeps the list, `database.js` connects to MongoDB
+- `src/`: `server.js` starts and stops, `app.js` says which address leads where, `body.js` reads JSON, `errors.js` turns errors into
+  answers, `validate.js` checks, `tasks.js` keeps the list, `database.js` connects to MongoDB
+- `test/`: `tasks.test.js`, `http.test.js` and `server.test.js` have been there since step 1, `database.test.js` came with MongoDB, and
+  `express.test.js` with Express

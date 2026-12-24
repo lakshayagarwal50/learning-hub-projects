@@ -5,7 +5,6 @@ import { once } from 'node:events';
 import { setTimeout as wait } from 'node:timers/promises';
 import { text } from 'node:stream/consumers';
 import { startApp } from './helpers.js';
-import { createApp } from '../src/app.js';
 
 test('health', async (t) => {
   const { send } = await startApp(t);
@@ -68,7 +67,7 @@ test('HEAD works for one task and for health, too', async (t) => {
 test('only application/json', async (t) => {
   const { send } = await startApp(t);
   const body = '{"title":"a"}';
-  for (const type of ['text/plain', 'application/x-www-form-urlencoded', 'application/jsonx']) {
+  for (const type of ['text/plain', 'application/x-www-form-urlencoded', 'application/jsonx', 'text/json', 'application/vnd.api+json']) {
     const res = await send('POST', '/tasks', body, { 'Content-Type': type });
     assert.equal(res.status, 415, type);
     assert.equal(res.body.error.code, 'unsupported_media_type');
@@ -170,18 +169,19 @@ test('an address with two slashes is not taken for another host', async (t) => {
 });
 
 test('a bug after the answer has begun: the connection is cut, the server goes on', async (t) => {
-  const errors = [];
-  const app = createApp({ store: {}, logError: (err) => errors.push(err) });
-  const res = {
-    headersSent: false,
-    destroyed: false,
-    writeHead() { this.headersSent = true; throw new Error('broken after the headers'); },
-    end() {},
-    destroy() { this.destroyed = true; },
-  };
-  await app({ url: '/health', method: 'GET', complete: true }, res);
-  assert.equal(res.destroyed, true);
-  assert.equal(errors.length, 1);
+  const { port, send, errors, server } = await startApp(t, { store: { list: () => [] } });
+  const express = t.mock.method(console, 'error', () => {}); // where Express itself would complain
+  // For the next answer only: the beginning goes out, and then something breaks.
+  server.prependOnceListener('request', (req, res) => {
+    res.end = () => { res.write('['); throw new Error('broken halfway'); };
+  });
+  const socket = net.connect(port, '127.0.0.1');
+  socket.write('GET /tasks HTTP/1.1\r\nHost: x\r\n\r\n');
+  const answer = await text(socket); // ends only if the server hangs up
+  assert.doesNotMatch(answer, /internal_error/); // no second answer inside the first one
+  assert.deepEqual(errors.map((err) => err.message), ['broken halfway']);
+  assert.equal(express.mock.callCount(), 0);
+  assert.equal((await send('GET', '/health')).status, 200);
 });
 
 test('a bug in our code: 500, logged, and no details for the visitor', async (t) => {

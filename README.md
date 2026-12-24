@@ -7,8 +7,9 @@ file with the decisions behind the code.
 |---|---|---|
 | `todo-1` | [To-do app](./todo), step 1: plain `node:http`, no packages, tasks in memory | HTTP server from scratch (NODE.09) |
 | `todo-2` | [To-do app](./todo), step 2: the tasks move into MongoDB | MongoDB (DB.10) |
+| `todo-3` | [To-do app](./todo), step 3: rebuilt with Express 5. Finished | Middleware (BE.03) |
 
-More steps are coming: the to-do app moves to Express. After it come a café and a blog.
+The to-do app is finished. Next come a café and a blog.
 
 ## Getting the version a lesson describes
 

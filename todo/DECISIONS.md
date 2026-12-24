@@ -93,3 +93,48 @@ seemed to be caught, but only because MongoDB itself had given up under hundreds
 **28. An independent review.** It found that the tests could never have run on Atlas (names too long, no direct line), that a password with an `@`
 in it could partly appear in an error message, and that half an emoji gave two different answers. Each is fixed. Left as it is: if the
 database user is deleted while the program runs, visitors get a 500 and not a 503. That's a mistake in the setup, and we want to notice it.
+
+## To-do 3
+
+**29. Express 5.3.** It's the framework most Node projects know, and it's small: routes, middleware, and helpers for answers. Rejected: Fastify and
+others, which are good, but the blog and the café will use Express, and most tutorials do. The price: 1 dependency became 2 in `package.json`, and
+about 65 more packages in `node_modules`.
+
+**30. `router.js` and `http.js` are gone. `tasks.js`, `database.js` and `server.js` haven't changed by a single letter.** An Express app is
+itself a function `(req, res)`, just like ours was (decision 4). So `server.js` can't tell the difference.
+
+**31. The old tests decide.** A first, simple version with Express, written the way most tutorials do it, failed 11 of the 44 tests from to-do 2.
+All 11 were real differences in what visitors see. Only one test had to be rewritten, because it used a made-up `res` object that Express can't
+work with. It checks the same rule as before.
+
+**32. Small differences are kept, and written down.** `RULES.md` has the list. Each one could have been removed with more code, and
+none of them hurts. An `ETag` is even useful.
+
+**33. Strict addresses.** By default, Express treats `/TASKS`, `/tasks/` and `/tasks` as the same. We switch that off with two settings: one
+address per thing. The five routes are written directly on the app, not in an `express.Router()`. Under a router that's mounted at `/tasks`,
+`/tasks/` would be found again, even with `strict`. The café, with many more routes, will need routers.
+
+**34. 405 by hand.** Express answers a wrong method with 404. `.all(allowOnly(…))` at the end of each route says 405 instead. The list of methods
+is written by hand, and a test compares it with the rules. Rejected: reading it from Express's insides, which may change at any time.
+
+**35. The body reader only runs where a body is expected.** Not with `app.use(express.json())` for every request. So a `GET` never gets into trouble because
+of a body, and `/health` stays as simple as possible.
+
+**36. Two checks before `express.json()`.** It skips a wrong type silently, turns an empty body into `{}`, and reads a body that's too large **to its
+end** before it says so. With a slow upload of 1 MB, the visitor would hear about it only after the last byte. So `body.js` looks at the headers first. Without a
+`Content-Length`, we can't know, and the answer comes at the end. Nothing is kept in memory either way.
+
+**37. No compressed bodies.** `inflate: false`. A task has 10 KB at most, so there's nothing to gain, and one kind of attack less to think about.
+
+**38. Errors are translated where they happen.** Express's body reader marks its errors with a `type`, such as `entity.parse.failed`. `body.js` turns those
+it knows into our own `HttpError`, and the error handler only trusts that one class. Rejected: trusting `err.status`, as many examples do. Then an error from
+any library that happens to carry a status would be shown to visitors, instead of being logged as a bug. Our first version translated `err.type` in the error
+handler, and had the same weakness.
+
+**39. Still JavaScript.** The types would be worth it in a bigger app. Here, the step from `node:http` to Express should be the only change you see.
+
+**40. The tests were tested again.** 73 small faults in the new code and the old. All are noticed, and three unchanged copies passed.
+
+**41. An independent review.** 441 odd requests were sent to to-do 2 and to-do 3, side by side. The most important find: a `URIError` or a `type` on an error
+of **our own** would have passed for a mistake of the visitor, with nothing in the log (now fixed, decision 38). The size limit wasn't tested without a
+`Content-Length`, and our list of differences was much too short. Left as it is: everything on that list. More code for requests that nobody sends isn't worth it.

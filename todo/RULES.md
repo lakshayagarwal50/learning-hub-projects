@@ -1,9 +1,10 @@
-# To-do 2: the rules
+# To-do 3: the rules
 
 What the app must do, written before the code. The tests in `test/` check them. Not tested
 automatically: the forced end after 10 seconds, and the default port, host and database address.
 
-What's new since to-do 1: tasks live in MongoDB. For visitors, every address and every answer stays the same.
+What's new since to-do 2: the app is built with Express. For visitors, every address and every answer stays the same, except for the
+few small things listed at the end.
 
 ## A task
 
@@ -32,18 +33,18 @@ Tasks live in a MongoDB database. **They survive a restart of the program**, and
 
 ## When something's wrong
 
-Every error is JSON in the same shape: `{ "error": { "code": "not_found", "message": "…" } }`.
+Every error is JSON in the same shape: `{ "error": { "code": "not_found", "message": "…" } }`. (One exception: number 10 at the end.)
 
 | Situation | Status | Code |
 |---|---|---|
 | unknown path, or no task with this id (`/tasks/99`, `/tasks/abc`, `/tasks/1.5`, `/tasks/`) | 404 | `not_found` |
 | the path exists, but not with this method | 405 | `method_not_allowed`, and an `Allow` header |
-| the body isn't declared as `application/json` | 415 | `unsupported_media_type` |
+| the body isn't declared as `application/json`, is compressed, or isn't in UTF-8 or another UTF encoding | 415 | `unsupported_media_type` |
 | the body is larger than 10 KB | 413 | `body_too_large` |
-| the body isn't valid JSON | 400 | `invalid_json` |
+| the body is empty, or isn't valid JSON | 400 | `invalid_json` |
 | the body isn't an object, or a field is missing, wrong or unknown | 400 | `invalid_task` |
-| `?done=` is something other than `true` or `false` | 400 | `invalid_filter` |
-| the address can't be read (`/tasks/%E0%A4%A`) | 400 | `invalid_url` |
+| `?done=` is something other than `true` or `false`, or is there twice | 400 | `invalid_filter` |
+| the id in the address can't be read (`/tasks/%E0%A4%A`) | 400 | `invalid_url` |
 | the database can't be reached, or doesn't answer in time | 503 | `database_unavailable`, usually within 10 seconds. A slow database with hundreds of visitors at once can take a little longer |
 | a bug in our own code | 500 | `internal_error`. Details go to the log, never to the visitor |
 
@@ -61,7 +62,8 @@ our code runs. Those answers have no JSON.
 7. Deleting twice: the second time, it's 404.
 8. A character may be cut in half between two network packets, and still has to arrive whole.
 9. A body that's too large gets a real 413 answer, not a cut connection, and isn't kept in memory. The same connection can be used
-   for the next request.
+   for the next request. If the visitor says the size first (`Content-Length`, as browsers and curl do), the answer comes at once.
+   If not, it comes when the upload has ended.
 10. A visitor who hangs up halfway doesn't stop the server, and isn't logged as a bug.
 11. On `SIGTERM` or Ctrl+C, running requests are finished first. Then the program ends with code 0.
     If they take longer than 10 seconds, it ends anyway, with code 1.
@@ -75,3 +77,24 @@ our code runs. Those answers have no JSON.
 17. A 503 for a `POST`, `PATCH` or `DELETE` means "we don't know". The change may have been made, and only the answer got lost.
 18. On shutdown, the connection to the database is closed last, after the running requests. One exception: if a visitor has already hung up, nobody is waiting for the answer, and their change may not be made.
 19. Half an emoji in a title (possible in JSON as `\ud83d`) is replaced by `�`, already in the first answer.
+20. No answer says which framework we use: there's no `X-Powered-By` header. (The same exception.)
+
+## What visitors could notice, if they looked very closely
+
+Express brings habits of its own. We kept these, because they do no harm. Browsers never send most of them.
+
+1. Answers carry an `ETag`. Whoever sends it back with `If-None-Match` on a `GET` gets 304 without a body, if nothing has changed.
+   (`If-None-Match: *` always gets 304.)
+2. `/tasks/%31` now finds task 1. `%31` is only another way to write `1`.
+3. `?done=true&done=false` is now an error (400). To-do 2 silently took the first one. And only the first 1000 fields after the
+   question mark are looked at.
+4. An address that can't be read, and leads nowhere anyway (`/nothing/%E0%A4%A`), is a 404 and no longer a 400.
+5. A `POST` or `PATCH` that has no body at all, not even a `Content-Length: 0`, is a 415, whatever type it declares.
+   An empty body sent in chunks is `invalid_task`.
+6. `Content-Type` with a `charset` other than UTF is a 415. To-do 2 didn't look at it. That includes the misspelling `utf8`: it's `utf-8`.
+   Real UTF-16 is understood now, and so is a byte order mark at the beginning.
+7. Any `Content-Encoding` is a 415. To-do 2 didn't look at that either.
+8. A body that's too large, and doesn't say its size, gets its 413 only when the upload has ended (case 9). If it never ends, a
+   shutdown takes the full 10 seconds.
+9. Addresses that nobody has tidied up (`/tasks/../health`) are a 404. Browsers and curl tidy them before sending.
+10. A complete address that makes no sense (`GET http://[/tasks`) gets a 404 from Express itself, as a small HTML page.
