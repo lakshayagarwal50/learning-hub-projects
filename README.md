@@ -1,0 +1,29 @@
+# Learning Hub projects
+
+The apps built step by step in the [Learning Hub](https://learning-hub-beta-pearl.vercel.app) lessons. Each has written rules, tests, and a
+file with the decisions behind the code.
+
+| Tag | What it is | Lessons |
+|---|---|---|
+| `todo-1` | [To-do app](./todo), step 1: plain `node:http`, no packages, tasks in memory | HTTP server from scratch (NODE.09) |
+
+More steps are coming: the to-do app moves to MongoDB, then to Express. After it come a café and a blog.
+
+## Getting the version a lesson describes
+
+A **tag** is a bookmark on one moment in a project's history. The folders always hold the newest version, and a tag takes you back to a
+finished step:
+
+```sh
+git clone --branch todo-1 https://github.com/lakshayagarwal50/learning-hub-projects.git
+cd learning-hub-projects/todo
+npm test
+```
+
+(Git mentions a "detached HEAD". That's normal here: you're looking at a bookmark. `git switch main` takes you to the newest version.)
+
+You need Node.js 26.
+
+## Licence
+
+[MIT](./LICENSE): read it, clone it, change it, use it. This covers the code in this repository. The lessons themselves have their own terms.

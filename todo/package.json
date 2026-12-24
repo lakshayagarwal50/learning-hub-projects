@@ -1,0 +1,13 @@
+{
+  "name": "todo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "To-do 1: a small HTTP API with plain node:http. Tasks live in memory.",
+  "type": "module",
+  "engines": { "node": ">=26" },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test --test-timeout=20000 \"test/*.test.js\""
+  }
+}
