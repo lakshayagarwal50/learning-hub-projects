@@ -2,10 +2,14 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { text } from 'node:stream/consumers';
+import { createEmulator } from 'emulate';
 import type { Connection } from 'mongoose';
 import { cable } from './cable.ts';
 import { accountModels } from '../src/accounts/models.ts';
@@ -78,11 +82,63 @@ describe('the whole program', { concurrency: 4 }, () => {
     const { id } = (await meera.logIn('meera@cafe.example')).body;
     assert.equal((await meera.patch(path, { priceInPaise: 1600 })).body.priceInPaise, 1600);
     while (!said.includes('PATCH')) await once(child.stdout, 'data');
-    assert.match(said, new RegExp(`^manager ${id}: PATCH ${path}$`, 'm'));
+    const line = said.split('\n').filter((text) => text.startsWith('{')).map((text) => JSON.parse(text)).find(({ msg }) => msg === 'change');
+    assert.equal(line.what, `manager ${id}: PATCH ${path}`);
+    assert.match(line.requestId, /^[\w-]{36}$/); // so that it can be found together with its request
 
     await User.create({ name: 'Ravi', email: 'ravi@cafe.example', passwordHash: 'x' });
     assert.equal((await meera.post('/staff', { email: 'ravi@cafe.example', role: 'staff' })).status, 201);
     while (!/Mail to ravi@cafe\.example[^]*http:\/\/localhost:3000\/login/.test(said)) await once(child.stdout, 'data');
+  });
+
+  test('with Google, with real limits, and with a log', async (t) => {
+    const { url: MONGODB_URL } = freshDatabase(t);
+    const standIn = await createEmulator({ service: 'google', port: 0 });
+    t.after(() => standIn.close());
+    const child = start(t, { PORT: '0', MONGODB_URL, GOOGLE_ISSUER: standIn.url, GOOGLE_CLIENT_ID: 'a', GOOGLE_CLIENT_SECRET: 's3cret' });
+    let said = '';
+    child.stdout.on('data', (chunk) => { said += chunk; });
+    const asha = browser(await portOf(child));
+    const there = new URL((await asha.get('/login/google')).headers.get('location')!);
+    assert.equal(there.origin, standIn.url);
+    assert.deepEqual([there.searchParams.get('client_id'), there.searchParams.get('redirect_uri')], ['a', 'http://localhost:3000/login/google/callback']);
+    assert.equal((await asha.get('/health/ready')).status, 200);
+    const seen = [];
+    for (let i = 0; i < 60; i++) seen.push((await asha.post('/login', {})).status);
+    assert.deepEqual([seen.indexOf(429), seen.length], [59, 60]); // Google was the first of 60
+    child.kill('SIGTERM');
+    await once(child, 'exit');
+    assert.match(said, /"route":"\/login\/google","status":303/);
+    assert.ok(!said.includes('s3cret'));
+  });
+
+  // Each part has tests of its own. Here, the question is whether the program really connects them
+  test('the settings arrive where they belong: proxies, the list of stolen passwords, the level of the log', { skip: onAtlas && 'needs a direct line to MongoDB' }, async (t) => {
+    const hash = createHash('sha1').update(ASHA.password).digest('hex').toUpperCase();
+    const list = http.createServer((req, res) => { res.end(`${hash.slice(5)}:3`); }).listen(0, '127.0.0.1');
+    await once(list, 'listening');
+    t.after(() => { list.close(); list.closeAllConnections(); });
+    const line = await cable(t, freshDatabase(t).url);
+    const child = start(t, { PORT: '0', MONGODB_URL: line.url, PROXIES: '1', LOG_LEVEL: 'error', STOLEN_PASSWORDS: `http://127.0.0.1:${(list.address() as AddressInfo).port}` });
+    let said = '';
+    child.stdout.on('data', (chunk) => { said += chunk; });
+    const visitor = browser(await portOf(child));
+
+    // Two visitors behind the same proxy are counted separately
+    for (const address of ['203.0.113.1', '203.0.113.2']) {
+      assert.match((await visitor.post('/login', {}, { 'x-forwarded-for': address })).headers.get('ratelimit')!, /r=59;/, address);
+    }
+    await visitor.post('/signup', { email: ASHA.email });
+    while (!said.includes('for one hour')) await once(child.stdout, 'data');
+    const token = said.match(/finish-signup#token=([\w-]+)/)![1];
+    assert.match((await visitor.post('/signup/finish', { token, name: ASHA.name, password: ASHA.password })).body.error.fields.password, /stolen/);
+
+    assert.equal((await visitor.get('/health/ready')).status, 200);
+    line.set('cut');
+    assert.equal((await visitor.get('/health/ready')).status, 503);
+    assert.equal((await visitor.get('/dishes')).status, 503);
+    while (!/"err":[^\n]*"msg":[^]*"route":"\/dishes","status":503/.test(said)) await once(child.stdout, 'data');
+    assert.doesNotMatch(said, /"level":"info"/);
   });
 
   test('the café has its own clock: it goes on, and it hangs in the right time zone', async (t) => {
@@ -189,12 +245,15 @@ describe('the whole program', { concurrency: 4 }, () => {
     assert.deepEqual(await once(child, 'exit'), [0, null]);
     assert.match(said, /finishing the running requests[^]*new-password#token=[^]*Closed\n$/);
     assert.doesNotMatch(said, /chai with ginger/);
+    assert.doesNotMatch(said, /"level":"error"/); // STOLEN_PASSWORDS=off: nobody is asked, so nobody fails to answer
   });
 
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     test(`${signal}: finishes the running request, then ends with 0`, { skip: onAtlas && 'needs a direct line to MongoDB' }, async (t) => {
       const line = await cable(t, freshDatabase(t).url);
       const child = start(t, { PORT: '0', MONGODB_URL: line.url });
+      let said = '';
+      child.stdout.on('data', (chunk) => { said += chunk; });
       const port = await portOf(child);
       const exited = once(child, 'exit');
       line.set('slow'); // now an answer takes long enough to stop the program in between
@@ -202,7 +261,7 @@ describe('the whole program', { concurrency: 4 }, () => {
       const running = sender(port)('/dishes').then((res) => { answered = true; return res; });
       await fetch(`http://127.0.0.1:${port}/health`);
       child.kill(signal);
-      await once(child.stdout, 'data'); // "finishing the running requests"
+      while (!said.includes('finishing the running requests')) await once(child.stdout, 'data');
       assert.equal(answered, false, 'the request must still be running, or else this test shows nothing');
       await assert.rejects(fetch(`http://127.0.0.1:${port}/health`, { headers: { connection: 'close' } })); // no new visitors
       assert.equal((await running).status, 200);

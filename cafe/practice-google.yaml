@@ -1,0 +1,13 @@
+# People and settings for the stand-in: npm run google
+# Nothing in here is a real secret, and nothing in here ever reaches the real Google.
+google:
+  users:
+    - email: asha@example.com
+      name: Asha
+    - email: zoya@example.com
+      name: Zoya
+  oauth_clients:
+    - client_id: practice-cafe
+      client_secret: practice-secret
+      redirect_uris:
+        - http://localhost:3000/login/google/callback

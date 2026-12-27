@@ -264,3 +264,37 @@ A slightly damaged JPEG is refused, even if other programs still show it.
 
 **93. The tests don't wait for nothing.** One file with real waiting times took 19.6 of the 20.7 seconds. Now the limits can be passed in: the tests use one second instead of three, and small pictures instead of 64 megapixels. One test each makes sure that the real program has the real limits.
 Tests that start the program run side by side, and share what Node has compiled.
+
+## Café 7
+
+**94. A ready-made stand-in for Google,** `emulate`, on the reader's computer. Rejected: one of our own (somebody would have to check that it behaves like Google), and only the real Google (everybody would need an account and a project there). It's for development only, with an exact version, because it's still young.
+
+**95. Sign-in is written by hand, about 250 lines.** This is a project for learning, and every step can be seen. In a company, we'd take a finished library such as `openid-client`: there's a lot to get wrong here.
+It speaks OpenID Connect, and nothing that only Google has. Other providers differ in details, though: some want the secret in a header, or send `aud` as a list.
+
+**96. PKCE, although we have a secret of our own.** The current advice (RFC 9700) is to use it everywhere. It costs three lines.
+
+**97. The address bar gets a fingerprint, and the cookie the secret.** In the first draft, both had the same value. Then whoever caught the address could have made the cookie from it, and PKCE wouldn't have helped: our own server would have added the secret.
+
+**98. The same address isn't enough to connect two accounts.** The password is needed once. Rejected: connecting at once, because Google says that the address is checked. That's common, but then the café would be only as careful as everybody who ever gives out addresses.
+
+**99. `express-rate-limit`, counting in memory.** After a restart, everybody starts at zero, and two servers would count separately. For one small café, that's enough. Its limits stand in front of the slow password hash.
+
+**100. Two limits, because there are two attacks:** one computer that tries many accounts, and many computers that try one. The second limit has a price: an attacker can keep somebody from logging in with their password. That's why it's high (100), and why the other ways in stay open.
+
+**101. The list of stolen passwords is asked over the internet** (Have I Been Pwned). The whole list has many gigabytes. Five characters of the hash fit hundreds of passwords, so nobody there learns which one it was. If the list doesn't answer, we go on: a missing list shouldn't close the café.
+
+**102. The log has the pattern `/orders/:id`, and not the address.** The code from Google and what people search for are in addresses. Errors only bring their name, message and story along: a database error can have a whole document inside.
+
+**103. Two questions about health.** Alive (`/health`): if not, restart it. Ready (`/health/ready`): if not, send visitors elsewhere, but don't restart it. A restart doesn't repair a database.
+
+**104. No OpenTelemetry and no Sentry in the café.** With one program and one database, the log with a number for each request is enough. The lesson shows what they're for.
+
+**105. "Password forgotten" ends the connection with Google.** Found in the review: somebody signs in with Google and a work address, leaves the company, and the address goes to somebody else. The new owner chose a new password, and the old one still got in with Google, for ever.
+Whoever has proved with a mail that the address is theirs now decides. Changing the password while logged in doesn't touch the connection.
+
+**106. Independent review** by somebody who hadn't written the code: nobody got into somebody else's account directly, but there were nine findings, all fixed. The largest is 105. Two others: a foreign page could use up a visitor's tries with hidden pictures, and the header with "tries left" gave away whether somebody else had just logged in.
+
+**107. 369 deliberate faults, all noticed in the end:** 179 for this step, and 190 older ones in the files that have changed. At first, 15 got through. Two were lines that nobody needed, so they're gone. Six others had something in common: each part had good tests, but none checked that `server.ts` really connects them. Now one test starts the whole program with unusual settings, and looks at whether each of them arrives.
+
+**108. Pino gets a copy of the request's number.** It writes the data of a line into the object that `mixin` returns. That was the request's own storage, so an error stuck to every later line of the same request. No test and no reviewer had noticed it, only a look at a real log.

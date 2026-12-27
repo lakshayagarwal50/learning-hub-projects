@@ -18,6 +18,11 @@ export function connect(url: string, limits = LIMITS): Promise<Connection> { // 
   return mongoose.createConnection(url, limits).asPromise(); // one for the whole program: it keeps a pool of connections
 }
 
+// Is it there right now?
+export async function isReady(connection: Connection): Promise<boolean> {
+  return connection.db!.command({ ping: 1 }).then(() => true, () => false);
+}
+
 // What went wrong at the start. If the server's name can't be found, we don't repeat it: with a forgotten
 // %40 for an @ in the password, that "name" is a piece of the password.
 export function explain(err: unknown): string {

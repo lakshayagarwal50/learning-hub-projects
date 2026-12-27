@@ -8,6 +8,7 @@ import { accountModels, type UserDoc } from './models.ts';
 import { hashPassword, isPassword } from './password.ts';
 import type { Role } from './roles.ts';
 import type { Login, NewAccount, User } from './schemas.ts';
+import { StolenPassword, type IsStolen } from './stolen.ts';
 import { hashToken, newToken } from './token.ts';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -19,6 +20,7 @@ export type Accounts = {
   requestSignup(email: string): Promise<void>;
   finishSignup(input: NewAccount): Promise<User | undefined>; // undefined: the link doesn't work
   logIn(input: Login): Promise<{ user: User; token: string } | undefined>;
+  startSession(id: string): Promise<string>; // for somebody whom Google has already checked
   logOut(token: string): Promise<void>;
   whoHas(token: string): Promise<User | undefined>;
   changePassword(id: string, current: string, password: string): Promise<{ token: string } | { problem: 'wrong_password' | 'logged_out' }>;
@@ -27,9 +29,9 @@ export type Accounts = {
   finishReset(token: string, password: string): Promise<boolean>;
 };
 
-type Parts = { connection: Connection; appUrl: string; sendMail: SendMail; later: Later };
+type Parts = { connection: Connection; appUrl: string; sendMail: SendMail; later: Later; isStolen: IsStolen };
 
-export async function createAccounts({ connection, appUrl, sendMail, later }: Parts): Promise<Accounts> {
+export async function createAccounts({ connection, appUrl, sendMail, later, isStolen }: Parts): Promise<Accounts> {
   const { User, Session, Link } = accountModels(connection);
   await Promise.all([User.init(), Session.init(), Link.init()]);
   const write = mails(appUrl);
@@ -48,6 +50,12 @@ export async function createAccounts({ connection, appUrl, sendMail, later }: Pa
     return token;
   });
 
+  // Always before the slow hash, and only for somebody who may really set a password.
+  async function newHash(password: string) {
+    if (await isStolen(password)) throw new StolenPassword();
+    return hashPassword(password);
+  }
+
   async function startSession(user: { _id: Types.ObjectId; version: number }) {
     const token = newToken();
     await Session.create({ tokenHash: hashToken(token), user: user._id, version: user.version, expiresAt: new Date(Date.now() + SESSION_LASTS) });
@@ -55,9 +63,9 @@ export async function createAccounts({ connection, appUrl, sendMail, later }: Pa
   }
 
   // One step in the database, and only if nobody was faster: the version must still be the one we know.
-  async function setPassword(id: Types.ObjectId, version: number, password: string) {
-    const passwordHash = await hashPassword(password);
-    const user = await User.findOneAndUpdate({ _id: id, version }, { $set: { passwordHash }, $inc: { version: 1 } }, { returnDocument: 'after' }).lean();
+  async function setPassword(id: Types.ObjectId, version: number, password: string, also: object = {}) {
+    const passwordHash = await newHash(password);
+    const user = await User.findOneAndUpdate({ _id: id, version }, { $set: { passwordHash }, $inc: { version: 1 }, ...also }, { returnDocument: 'after' }).lean();
     if (user) later(() => sendMail(write.passwordChanged(user.email)));
     return user;
   }
@@ -77,7 +85,7 @@ export async function createAccounts({ connection, appUrl, sendMail, later }: Pa
       const link = await Link.findOne({ tokenHash: hashToken(token), purpose: 'signup', ...stillValid() }).lean();
       if (!link) return undefined; // before the slow hash: a made-up token shouldn't cost us anything
       try {
-        const user = await User.create({ name, email: link.email, passwordHash: await hashPassword(password) });
+        const user = await User.create({ name, email: link.email, passwordHash: await newHash(password) });
         await Link.deleteMany({ purpose: 'signup', email: link.email });
         return toUser(user);
       } catch (err) {
@@ -93,6 +101,11 @@ export async function createAccounts({ connection, appUrl, sendMail, later }: Pa
       return user && right ? { user: toUser(user), token: await startSession(user) } : undefined;
     },
 
+    async startSession(id) {
+      const user = await User.findById(id).orFail().lean();
+      return startSession(user);
+    },
+
     async logOut(token) {
       await Session.deleteOne({ tokenHash: hashToken(token) });
     },
@@ -105,7 +118,7 @@ export async function createAccounts({ connection, appUrl, sendMail, later }: Pa
     async changePassword(id, current, password) {
       const user = await User.findById(id).select('+passwordHash').lean();
       if (!user) return { problem: 'logged_out' };
-      if (!await isPassword(current, user.passwordHash)) return { problem: 'wrong_password' };
+      if (!await isPassword(current, user.passwordHash ?? nobody)) return { problem: 'wrong_password' };
       const changed = await setPassword(user._id, user.version, password);
       // Somebody was faster: a new password, or "log out everywhere" on another device. Then this one is logged out as well.
       return changed ? { token: await startSession(changed) } : { problem: 'logged_out' };
@@ -127,7 +140,9 @@ export async function createAccounts({ connection, appUrl, sendMail, later }: Pa
     async finishReset(token, password) {
       const link = await Link.findOne({ tokenHash: hashToken(token), purpose: 'reset', ...stillValid() }).lean();
       if (!link) return false;
-      const user = await setPassword(link.user!, link.version, password); // the link knows an old version? Then it's been used
+      // The address may belong to somebody new by now. So whoever came in with Google before has to show this password once.
+      // The link knows an old version? Then it's been used.
+      const user = await setPassword(link.user!, link.version, password, { $unset: { googleId: 1 } });
       if (!user) return false;
       await Link.deleteMany({ purpose: 'reset', user: user._id, version: { $lt: user.version } }); // a newer link stays
       return true;

@@ -3,11 +3,15 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createAccounts } from './accounts/accounts.ts';
 import { printMail } from './accounts/mails.ts';
+import { createStolenCheck } from './accounts/stolen.ts';
 import { createApp } from './app.ts';
 import { readConfig, type Config } from './config.ts';
-import { connect, explain } from './database.ts';
+import { connect, explain, isReady } from './database.ts';
+import { createGoogle } from './google/client.ts';
+import { createGoogleLogins } from './google/logins.ts';
 import { createHours } from './hours/hours.ts';
 import { createLater } from './later.ts';
+import { createLog } from './log.ts';
 import { createMenuStore } from './menu/store.ts';
 import { createOrders } from './orders/orders.ts';
 import { createPhotoFolder } from './photos/folder.ts';
@@ -32,12 +36,20 @@ const menu = await createMenuStore(connection).catch((err: unknown) => {
   process.exit(1);
 });
 
-const { later, finished } = createLater(console.error);
+const log = createLog(config.LOG_LEVEL);
+const logError = (err: unknown) => log.error({ err });
+const { later, finished } = createLater(logError);
 const appUrl = config.APP_URL;
-const accounts = await createAccounts({ connection, appUrl, sendMail: printMail, later }).catch((err: unknown) => {
+const isStolen = config.STOLEN_PASSWORDS === 'off' ? async () => false : createStolenCheck(config.STOLEN_PASSWORDS, logError);
+const accounts = await createAccounts({ connection, appUrl, sendMail: printMail, later, isStolen }).catch((err: unknown) => {
   console.error(`Can't prepare the accounts: ${explain(err)}`);
   process.exit(1);
 });
+
+const { GOOGLE_ISSUER: issuer, GOOGLE_CLIENT_ID: clientId, GOOGLE_CLIENT_SECRET: clientSecret } = config;
+const google = clientId && clientSecret
+  ? createGoogleLogins({ connection, appUrl, sendMail: printMail, later, accounts, google: createGoogle({ issuer, clientId, clientSecret }, `${appUrl}/login/google/callback`) })
+  : undefined;
 
 const staff = createStaff({ connection, appUrl, sendMail: printMail, later });
 
@@ -48,13 +60,13 @@ const orders = await createOrders({ connection, hours, now }).catch((err: unknow
   process.exit(1);
 });
 
-const folder = await createPhotoFolder(config.PHOTOS_FOLDER).catch((err: Error) => {
+const folder = await createPhotoFolder(config.PHOTOS_FOLDER, logError).catch((err: Error) => {
   console.error(`Can't prepare the folder for the photos: ${err.message}`);
   process.exit(1);
 });
 const photos = createPhotos({ menu, folder });
 
-const app = createApp({ menu, accounts, staff, hours, orders, photos, appUrl });
+const app = createApp({ menu, accounts, staff, hours, orders, photos, appUrl, google, log, logError, logChange: (what) => log.info({ what }, 'change'), isReady: () => isReady(connection), proxies: config.PROXIES });
 let closing = false;
 
 const server = http.createServer((req, res) => {

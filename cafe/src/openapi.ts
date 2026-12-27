@@ -1,6 +1,6 @@
 // The API's description of itself, for programs. The fields and limits come from the schemas that check the input.
 import { z } from 'zod';
-import { emailOnly, login, newAccount, passwordChange, reset, user } from './accounts/schemas.ts';
+import { emailOnly, googleConnect, login, newAccount, passwordChange, reset, user } from './accounts/schemas.ts';
 import { openingHours, week } from './hours/schemas.ts';
 import { blockedCustomer, idempotencyKey, newOrder, order, orderFilter, orderPage, statusChange } from './orders/schemas.ts';
 import { colleague, newColleague, roleChange } from './staff/schemas.ts';
@@ -27,6 +27,7 @@ const problems = (texts: Record<number, string>) =>
 const OUR_SIDE = { 500: 'internal_error', 503: 'database_unavailable' };
 const header = (name: string, description: string) => ({ [name]: { description, schema: { type: 'string' } } });
 const BAD_BODY = { 400: 'invalid_dish, invalid_json', 409: 'name_taken', 413: 'body_too_large', 415: 'unsupported_media_type' };
+const LIMIT = { 429: 'too_many_attempts' };
 const LOGIN = { 401: 'not_logged_in' };
 const ROLE = { ...LOGIN, 403: 'not_allowed, foreign_site' }; // logged in, and with the right role
 const needsLogin = { security: [{ session: [] }] };
@@ -45,7 +46,7 @@ const keyHeader = { name: 'Idempotency-Key', in: 'header', required: true, descr
 
 export const apiDescription = {
   openapi: '3.1.1',
-  info: { title: "Meera's café", version: '6.0.0', description: 'The menu, photos, accounts, who works here, and orders. Every error has a code. Any change can be refused with 403 foreign_site, if another website is behind it.' },
+  info: { title: "Meera's café", version: '7.0.0', description: 'The menu, photos, accounts, who works here, and orders. Every error has a code. Any change can be refused with 403 foreign_site, if another website is behind it.' },
   paths: {
     '/dishes': {
       get: {
@@ -106,9 +107,24 @@ export const apiDescription = {
         responses: { 200: answer('The categories', list('Category')), ...problems(OUR_SIDE) },
       },
     },
-    '/signup': post('signUp', 'Ask for an account: a link comes by mail', withBody('EmailOnly'), { 202: { description: 'Always the same, whether there is an account or not' } }),
-    '/signup/finish': post('finishSignup', 'Choose a name and a password, with the token from the mail', withBody('NewAccount', { 400: 'invalid_input, invalid_json, invalid_link' }), { 201: answer('The new user, not logged in yet', ref('User')) }),
-    '/login': post('logIn', 'Log in on this device', withBody('Login', { 401: 'wrong_login' }), { 200: { ...answer('The user', ref('User')), ...setsCookie } }),
+    '/signup': post('signUp', 'Ask for an account: a link comes by mail', withBody('EmailOnly', LIMIT), { 202: { description: 'Always the same, whether there is an account or not' } }),
+    '/signup/finish': post('finishSignup', 'Choose a name and a password, with the token from the mail', withBody('NewAccount', { ...LIMIT, 400: 'invalid_input, invalid_json, invalid_link' }), { 201: answer('The new user, not logged in yet', ref('User')) }),
+    '/login': post('logIn', 'Log in on this device', withBody('Login', { ...LIMIT, 401: 'wrong_login' }), { 200: { ...answer('The user', ref('User')), ...setsCookie } }),
+    '/login/google': {
+      get: {
+        summary: 'Sign in with Google. The browser itself goes here, and no script', operationId: 'signInWithGoogle',
+        responses: { 303: { description: 'On to Google. Or to /login?problem=google_unavailable', headers: header('Location', 'Where to go') }, ...problems({ ...LIMIT, ...OUR_SIDE }) },
+      },
+    },
+    '/login/google/callback': {
+      get: {
+        summary: 'Google sends the visitor back to this address', operationId: 'backFromGoogle',
+        parameters: ['state', 'code', 'error'].map((name) => ({ name, in: 'query', schema: { type: 'string' } })),
+        responses: { 303: { description: 'To / (logged in), /connect-google (there is an account with this address already), or /login?problem= with failed, cancelled, unverified_email or google_unavailable', headers: { ...header('Location', 'Where to go'), ...header('Set-Cookie', 'The session, or the way there') } }, ...problems(OUR_SIDE) },
+      },
+    },
+    '/login/google/connect': post('connectGoogle', 'Connect an account with Google, by its password. Once is enough', withBody('GoogleConnect', { ...LIMIT, 400: 'invalid_input, invalid_json, invalid_link', 403: 'wrong_password, foreign_site' }),
+      { 200: { ...answer('The user', ref('User')), ...setsCookie } }),
     '/logout': {
       post: {
         summary: 'Log out on this device', operationId: 'logOut',
@@ -121,15 +137,15 @@ export const apiDescription = {
         responses: { 200: answer('The user', ref('User')), ...problems({ ...LOGIN, ...OUR_SIDE }) },
       },
     },
-    '/me/password': post('changePassword', 'Change the password, and log out all other devices', withBody('PasswordChange', { ...LOGIN, 403: 'wrong_password, foreign_site' }), { 204: { description: 'Changed', ...setsCookie } }, needsLogin),
+    '/me/password': post('changePassword', 'Change the password, and log out all other devices', withBody('PasswordChange', { ...LIMIT, ...LOGIN, 403: 'wrong_password, foreign_site' }), { 204: { description: 'Changed', ...setsCookie } }, needsLogin),
     '/me/sessions': {
       delete: {
         summary: 'Log out everywhere', operationId: 'logOutEverywhere', ...needsLogin,
         responses: { 204: { description: 'Logged out', ...setsCookie }, ...problems({ ...LOGIN, 403: 'foreign_site', ...OUR_SIDE }) },
       },
     },
-    '/password-reset': post('requestReset', 'Password forgotten: a link comes by mail', withBody('EmailOnly'), { 202: { description: 'Always the same, whether there is an account or not' } }),
-    '/password-reset/finish': post('finishReset', 'Choose a new password, with the token from the mail', withBody('Reset', { 400: 'invalid_input, invalid_json, invalid_link' }), { 204: { description: 'Changed, and logged out everywhere' } }),
+    '/password-reset': post('requestReset', 'Password forgotten: a link comes by mail', withBody('EmailOnly', LIMIT), { 202: { description: 'Always the same, whether there is an account or not' } }),
+    '/password-reset/finish': post('finishReset', 'Choose a new password, with the token from the mail', withBody('Reset', { ...LIMIT, 400: 'invalid_input, invalid_json, invalid_link' }), { 204: { description: 'Changed, and logged out everywhere' } }),
     '/staff': {
       get: {
         summary: 'Who works here (managers)', operationId: 'listStaff', ...needsLogin,
@@ -199,6 +215,12 @@ export const apiDescription = {
         responses: { 200: answer('It is', describe(z.object({ status: z.literal('ok') }))) },
       },
     },
+    '/health/ready': {
+      get: {
+        summary: 'Can it work? Only with a database', operationId: 'ready',
+        responses: { 200: answer('It can', describe(z.object({ status: z.literal('ok') }))), ...problems({ 503: 'database_unavailable' }) },
+      },
+    },
     '/openapi.json': {
       get: { summary: 'This description', operationId: 'describeApi', responses: { 200: answer('An OpenAPI document', { type: 'object' }) } },
     },
@@ -206,7 +228,7 @@ export const apiDescription = {
   components: {
     schemas: {
       Dish: describe(dish), NewDish: describe(newDish), DishChange: { ...describe(dishChange), minProperties: 1 },
-      User: describe(user), EmailOnly: describe(emailOnly), NewAccount: describe(newAccount), Reset: describe(reset), Login: describe(login), PasswordChange: describe(passwordChange),
+      User: describe(user), EmailOnly: describe(emailOnly), GoogleConnect: describe(googleConnect), NewAccount: describe(newAccount), Reset: describe(reset), Login: describe(login), PasswordChange: describe(passwordChange),
       Colleague: describe(colleague), NewColleague: describe(newColleague), RoleChange: describe(roleChange),
       Order: describe(order), OrderPage: describe(orderPage), NewOrder: describe(newOrder), StatusChange: describe(statusChange),
       Week: describe(week), OpeningHours: describe(openingHours), BlockedCustomer: describe(blockedCustomer),

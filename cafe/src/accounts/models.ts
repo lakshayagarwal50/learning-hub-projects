@@ -7,7 +7,8 @@ const strictness = { strict: 'throw', strictQuery: 'throw' } as const;
 const userSchema = new Schema({
   name: { type: String, required: true },
   email: { type: String, required: true, unique: true, lowercase: true },
-  passwordHash: { type: String, required: true, select: false }, // has to be asked for by name
+  passwordHash: { type: String, select: false }, // has to be asked for by name. Missing: this person only comes with Google
+  googleId: { type: String, index: { unique: true, partialFilterExpression: { googleId: { $type: 'string' } } } }, // Google's permanent number for this person
   role: { type: String, required: true, enum: ROLES, default: 'customer' }, // nobody can choose it when signing up
   // Goes up with every new password, every new role, and with "log out everywhere". Sessions and links remember the number
   // from when they were made. If it's a different one now, they're worthless.

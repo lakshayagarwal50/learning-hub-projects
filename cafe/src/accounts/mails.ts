@@ -35,6 +35,11 @@ export const mails = (appUrl: string) => ({
     subject: 'Your password has been changed',
     text: `Your password at Meera's café has just been changed, and all other devices are logged out.\nIf that wasn't you, choose a new one at once:\n${appUrl}/forgotten-password`,
   }),
+  googleConnected: (to: string): Mail => ({
+    to,
+    subject: "You can now sign in to Meera's café with Google",
+    text: `Your account at Meera's café has just been connected with a Google account.\nIf that wasn't you, choose a new password at once. That ends the connection, too:\n${appUrl}/forgotten-password`,
+  }),
   newRole: (to: string, role: Role): Mail => ({
     to,
     subject: "Your role at Meera's café has changed",

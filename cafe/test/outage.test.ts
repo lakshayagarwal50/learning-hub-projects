@@ -27,7 +27,7 @@ describe('no database', { concurrency: true }, () => {
       const line = await cable(t, freshDatabase(t).url);
       const connection = await connect(line.url, IMPATIENT);
       t.after(() => connection.close());
-      const parts = { connection, appUrl: 'http://localhost:3000', sendMail: async () => {}, later: (work: () => Promise<unknown>) => { work().catch(() => {}); } };
+      const parts = { connection, isStolen: async () => false, appUrl: 'http://localhost:3000', sendMail: async () => {}, later: (work: () => Promise<unknown>) => { work().catch(() => {}); } };
       const now = () => new Date();
       const hours = createHours({ connection, timeZone: 'Asia/Kolkata', now });
       const { send, port, errors } = await serve(t, {

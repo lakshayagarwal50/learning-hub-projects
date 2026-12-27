@@ -17,8 +17,13 @@ import { accountModels } from '../src/accounts/models.ts';
 import { hashPassword } from '../src/accounts/password.ts';
 import type { Role } from '../src/accounts/roles.ts';
 import type { User } from '../src/accounts/schemas.ts';
+import type { Logger } from 'pino';
+import type { Google } from '../src/google/client.ts';
+import type { IsStolen } from '../src/accounts/stolen.ts';
+import { createGoogleLogins } from '../src/google/logins.ts';
+import type { Attempts } from '../src/limits.ts';
 import { hashToken } from '../src/accounts/token.ts';
-import { createApp } from '../src/app.ts';
+import { createApp, type AppParts } from '../src/app.ts';
 import { connect } from '../src/database.ts';
 import { createHours, type Hours } from '../src/hours/hours.ts';
 import { createLater } from '../src/later.ts';
@@ -73,15 +78,17 @@ const PEOPLE: Record<string, User> = {
 };
 const knownPeople = (): Accounts => ({ ...brokenAccounts(new Error('no accounts here')), whoHas: async (token) => PEOPLE[token] });
 
+const PLENTY = { perVisitor: 10_000, perAccount: 10_000, minutes: 1 }; // the tests about limits set their own
+
 // A real server on a free port, for one test.
-export async function serve(t: TestContext, { hours = brokenHours(new Error('no hours here')), orders = brokenOrders(new Error('no orders here')), menu = brokenMenu(new Error('no menu here')), accounts = knownPeople(), staff = brokenStaff(new Error('no staff here')), appUrl = 'http://localhost:3000' }: { hours?: Hours; orders?: Orders; menu?: MenuStore; accounts?: Accounts; staff?: Staff; appUrl?: string }) {
+export async function serve(t: TestContext, { hours = brokenHours(new Error('no hours here')), orders = brokenOrders(new Error('no orders here')), menu = brokenMenu(new Error('no menu here')), accounts = knownPeople(), staff = brokenStaff(new Error('no staff here')), appUrl = 'http://localhost:3000', ...more }: { hours?: Hours; orders?: Orders; menu?: MenuStore; accounts?: Accounts; staff?: Staff; appUrl?: string } & Partial<Pick<AppParts, 'google' | 'attempts' | 'proxies' | 'log' | 'isReady'>>) {
   const errors: unknown[] = [];
   const logError = (err: unknown) => { errors.push(err); };
   const folder = await mkdtemp(path.join(os.tmpdir(), 'cafe-photos-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const photos = createPhotos({ menu, folder: await createPhotoFolder(folder, logError) });
   const changes: string[] = []; // the log of who has changed what
-  const server = http.createServer(createApp({ menu, accounts, staff, hours, orders, photos, appUrl, logError, logChange: (line) => changes.push(line) }));
+  const server = http.createServer(createApp({ menu, accounts, staff, hours, orders, photos, appUrl, logError, logChange: (line) => changes.push(line), isReady: async () => true, attempts: PLENTY, ...more }));
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => {
@@ -103,10 +110,10 @@ export function sender(port: number) {
     const headers: Record<string, string> = {};
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (session !== null) headers.Cookie = `session=${session}`;
-    const res = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers, body: body === undefined ? null : JSON.stringify(body) });
+    const res = await fetch(`http://127.0.0.1:${port}${path}`, { method, redirect: 'manual', headers, body: body === undefined ? null : JSON.stringify(body) });
     const text = await res.text();
     // any: a test looks at whatever comes, and says itself what it should be
-    return { status: res.status, headers: res.headers, text, body: (text ? JSON.parse(text) : undefined) as any };
+    return { status: res.status, headers: res.headers, text, body: (text && res.headers.get('content-type')?.includes('json') ? JSON.parse(text) : undefined) as any };
   };
 }
 
@@ -135,21 +142,21 @@ export async function slowSender(port: number, path: string, method: string, bod
 let hash: Promise<string> | undefined;
 export const ashasHash = () => hash ??= hashPassword(ASHA.password);
 
-export async function startAccounts(t: TestContext, { appUrl = 'http://localhost:3000', sendMail = async () => {}, withMenu = false }: { appUrl?: string; sendMail?: (mail: Mail) => Promise<void>; withMenu?: boolean } = {}) {
+export async function startAccounts(t: TestContext, { appUrl = 'http://localhost:3000', sendMail = async () => {}, withMenu = false, google, isStolen = async () => false, ...more }: { isStolen?: IsStolen; google?: Google; attempts?: Attempts; proxies?: number; log?: Logger; appUrl?: string; sendMail?: (mail: Mail) => Promise<void>; withMenu?: boolean } = {}) {
   const { connection } = freshDatabase(t);
   const dishes = withMenu ? (await fill(connection)).dishes : [];
   const mails: Mail[] = [];
   const mailErrors: unknown[] = [];
   const { later, finished } = createLater((err) => mailErrors.push(err));
   t.after(() => Promise.race([finished(), new Promise((done) => setTimeout(done, 1000).unref())])); // before the database is removed
-  const parts = { connection, appUrl, later, sendMail: async (mail: Mail) => { await sendMail(mail); mails.push(mail); } };
+  const parts = { connection, appUrl, later, isStolen, sendMail: async (mail: Mail) => { await sendMail(mail); mails.push(mail); } };
   const accounts = await createAccounts(parts);
   const staff = createStaff(parts);
   const clock = { now: new Date('2026-12-28T06:30:00Z') }; // a Monday, 12:00 in India. Tests may move it
   const now = () => new Date(clock.now);
   const hours = createHours({ connection, timeZone: 'Asia/Kolkata', now });
   const orders = await createOrders({ connection, hours, now });
-  const server = await serve(t, { accounts, staff, hours, orders, menu: await createMenuStore(connection), appUrl });
+  const server = await serve(t, { accounts, staff, hours, orders, menu: await createMenuStore(connection), appUrl, google: google && createGoogleLogins({ ...parts, accounts, google }), ...more });
 
   // The token from the newest mail
   async function mailed() {
@@ -181,14 +188,22 @@ export function browser(port: number) {
   const jar = { cookie: '' };
   async function ask(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
     const res = await fetch(`http://127.0.0.1:${port}${path}`, {
-      method,
+      method, redirect: 'manual', // a test wants to see where it's sent
       headers: { ...(body !== undefined && !(body instanceof FormData) && { 'content-type': 'application/json' }), ...(jar.cookie && { cookie: jar.cookie }), ...headers },
       body: body === undefined ? null : body instanceof FormData ? body : JSON.stringify(body),
     });
-    const [set] = res.headers.getSetCookie();
-    if (set) jar.cookie = /Expires=Thu, 01 Jan 1970/.test(set) ? '' : set.split(';')[0]!;
+    const sets = res.headers.getSetCookie();
+    const [set] = sets;
+    const kept = new Map(jar.cookie.split('; ').filter(Boolean).map((pair) => [pair.split('=')[0]!, pair]));
+    for (const text of sets) {
+      const pair = text.split(';')[0]!;
+      const name = pair.split('=')[0]!;
+      kept.delete(name);
+      if (!/Expires=Thu, 01 Jan 1970/.test(text)) kept.set(name, pair);
+    }
+    jar.cookie = [...kept.values()].join('; ');
     const text = await res.text();
-    return { status: res.status, headers: res.headers, set, text, body: (text ? JSON.parse(text) : undefined) as any };
+    return { status: res.status, headers: res.headers, set, text, body: (text && res.headers.get('content-type')?.includes('json') ? JSON.parse(text) : undefined) as any };
   }
   return {
     jar,
@@ -203,7 +218,7 @@ export function browser(port: number) {
 
 export function brokenAccounts(problem: unknown): Accounts {
   const broken = async () => { throw problem; };
-  return { requestSignup: broken, finishSignup: broken, logIn: broken, logOut: broken, whoHas: broken, changePassword: broken, logOutEverywhere: broken, requestReset: broken, finishReset: broken };
+  return { requestSignup: broken, finishSignup: broken, logIn: broken, startSession: broken, logOut: broken, whoHas: broken, changePassword: broken, logOutEverywhere: broken, requestReset: broken, finishReset: broken };
 }
 
 export function brokenStaff(problem: unknown): Staff {
@@ -237,7 +252,7 @@ const NODE_COMPILE_CACHE = path.join(os.tmpdir(), 'cafe-compiled');
 export function start(t: TestContext, env: Record<string, string>, file = 'server.ts', args: string[] = []): ChildProcess & { stdout: NodeJS.ReadableStream; stderr: NodeJS.ReadableStream } {
   const PHOTOS_FOLDER = mkdtempSync(path.join(os.tmpdir(), 'cafe-photos-'));
   t.after(() => rmSync(PHOTOS_FOLDER, { recursive: true, force: true }));
-  const child = spawn(process.execPath, [path.join(import.meta.dirname, '../src', file), ...args], { env: { ...process.env, NODE_COMPILE_CACHE, APP_URL: '', PHOTOS_FOLDER, ...env } });
+  const child = spawn(process.execPath, [path.join(import.meta.dirname, '../src', file), ...args], { env: { ...process.env, NODE_COMPILE_CACHE, APP_URL: '', STOLEN_PASSWORDS: 'off', PHOTOS_FOLDER, ...env } });
   t.after(() => child.kill('SIGKILL'));
   return child;
 }

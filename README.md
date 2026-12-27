@@ -15,6 +15,7 @@ file with the decisions behind the code.
 | `cafe-4` | [Meera's café](./cafe), step 4: customer, staff and manager, instead of the key | Authorization (BE.09) |
 | `cafe-5` | [Meera's café](./cafe), step 5: ordering ahead, the life of an order, opening hours | Modelling in MongoDB (DB.12) |
 | `cafe-6` | [Meera's café](./cafe), step 6: photos of the dishes | Files & uploads (BE.07) |
+| `cafe-7` | [Meera's café](./cafe), step 7: sign-in with Google, limits, stolen passwords, a log with request numbers. The café is finished | OAuth 2.0 & OpenID Connect (BE.10), Security essentials (BE.11), Testing (BE.12), Logging & monitoring (BE.13) |
 
 The to-do app is finished. The café is growing step by step, and a blog comes after it.
 

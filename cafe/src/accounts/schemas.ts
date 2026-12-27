@@ -21,14 +21,16 @@ const password = z.string(must('must be text')).max(1000, 'must have at most 100
 const token = z.string(must('must be text'));
 
 export const emailOnly = z.strictObject({ email }); // for signing up, and for a forgotten password
+export const personName = text(80).min(1, 'must not be empty').regex(/[\p{L}\p{N}]/u, 'must contain a letter or a digit');
 // The name comes here, and not with the address: what a stranger types in never gets into the account.
 export const newAccount = z.strictObject({
   token,
-  name: text(80).min(1, 'must not be empty').regex(/[\p{L}\p{N}]/u, 'must contain a letter or a digit'),
+  name: personName,
   password: newPassword,
 });
 export const reset = z.strictObject({ token, password: newPassword });
 export const login = z.strictObject({ email, password });
+export const googleConnect = z.strictObject({ password });
 export const passwordChange = z.strictObject({ current: password, password: newPassword });
 
 export const user = z.object({ id: z.string(), name: z.string(), email: z.string(), role: z.enum(ROLES) });

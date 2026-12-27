@@ -1,8 +1,8 @@
 {
   "name": "cafe",
-  "version": "6.0.0",
+  "version": "7.0.0",
   "private": true,
-  "description": "Café 6: Meera's café with a menu, photos, accounts, roles and orders, as an HTTP API. Express, Mongoose, Zod and TypeScript.",
+  "description": "Café 7: Meera's café with a menu, photos, accounts, Google sign-in, roles and orders, as an HTTP API. Express, Mongoose, Zod and TypeScript.",
   "type": "module",
   "engines": {
     "node": ">=26"
@@ -11,14 +11,18 @@
     "start": "node --env-file-if-exists=.env src/server.ts",
     "dev": "node --watch --env-file-if-exists=.env src/server.ts",
     "seed": "node --env-file-if-exists=.env src/seed.ts",
+    "google": "emulate start --service google --port 4002 --seed practice-google.yaml",
     "make-manager": "node --env-file-if-exists=.env src/make-manager.ts",
     "check": "tsc --noEmit",
     "test": "tsc --noEmit && node --test --test-timeout=20000 \"test/*.test.ts\""
   },
   "dependencies": {
     "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^9.0.0",
     "mongoose": "^9.13.6",
     "multer": "^2.5.0",
+    "pino": "^10.4.0",
     "sharp": "^0.35.6",
     "zod": "^4.6.7"
   },
@@ -26,6 +30,7 @@
     "@types/express": "^5.0.6",
     "@types/multer": "^2.3.0",
     "@types/node": "^26.6.12",
+    "emulate": "0.15.0",
     "typescript": "7.1.2"
   }
 }

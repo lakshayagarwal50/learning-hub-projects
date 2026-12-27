@@ -8,6 +8,7 @@ And the API describes itself, in `/openapi.json`. **Café 3** gives people accou
 the old one is forgotten. **Café 4** says who may do what: customers, staff and managers. The key is gone.
 **Café 5** is what it's all for: customers order ahead, pick their food up at the counter, and pay there. No delivery, no tables, no payments in the app.
 **Café 6** gives the dishes photos.
+**Café 7** lets customers sign in with Google, limits how often somebody may try, refuses stolen passwords, and writes a proper log.
 
 ## A dish
 
@@ -41,6 +42,7 @@ position on the menu, which stays inside. No two categories have the same positi
 | `GET /photos/:name` | the photo itself | 200, a WebP picture |
 | `GET /categories` | all categories, in the order of the menu | 200, a list |
 | `GET /health` | says that the server is alive | 200 `{ "status": "ok" }` |
+| `GET /health/ready` | says that it can work, which needs the database | 200 `{ "status": "ok" }`, or 503 |
 | `GET /openapi.json` | the description of this API, for programs (OpenAPI 3.1) | 200 |
 
 `HEAD` works wherever `GET` does. `GET /dishes` can be narrowed down. Several filters together mean **and**:
@@ -89,6 +91,16 @@ A password is never stored, only its slow hash (Argon2id). It's never in an answ
 | `DELETE /me/sessions` | | logs out everywhere. Open links for a new password are worthless then, too | 204 |
 | `POST /password-reset` | `email` | sends a mail with a link | 202, no body, **always the same** |
 | `POST /password-reset/finish` | `token`, `password` | sets the new password, and logs out everywhere | 204. Not logged in yet |
+
+**With Google**, if the settings for it are there. The first two are opened by the browser itself, not by a script, and always send it on (303):
+
+| Request | Does | Leads to |
+|---|---|---|
+| `GET /login/google` | sends the browser to Google. Only from our own pages, or typed in | Google |
+| `GET /login/google/callback` | Google sends the browser back to here | `/` if they're logged in, `/connect-google` if there's an account with this address already, `/login?problem=…` if it didn't work |
+| `POST /login/google/connect` with `password` | connects that account with Google, and logs in | 200, the user, and the cookie |
+
+`problem` is `failed`, `cancelled`, `unverified_email` or `google_unavailable`. If `connect` gets a wrong password, that's a 403 `wrong_password`. After ten minutes, or ten wrong ones, it's a 400 `invalid_link`.
 
 **The cookie** holds 32 random bytes, and nothing about the user. `HttpOnly`, `SameSite=Lax`, for the whole site, 30 days after logging in. If `APP_URL` begins with `https`, it's also `Secure` and
 called `__Host-session`, otherwise `session`. The database only knows its hash.
@@ -190,6 +202,7 @@ to blame, with one message for each: `{ "error": { "code": "invalid_dish", "mess
 | something in an order is missing, wrong or unknown | 400 | `invalid_order`, with `fields` (without them, if it isn't an object at all) |
 | no `Idempotency-Key`, or not 1 to 100 visible characters | 400 | `invalid_key` |
 | this key belongs to a different order of the same customer | 422 | `key_reused` |
+| too many attempts at logging in, passwords or new accounts | 429 | `too_many_attempts`, and `Retry-After` in seconds |
 | there's an open order already | 409 | `open_order` |
 | a dish is sold out, or not on the menu (any more) | 409 | `dish_unavailable`, with one message for each dish in `fields` |
 | the total isn't what the customer has seen | 409 | `price_changed` |
@@ -328,7 +341,26 @@ These rules make ghost orders rare, and not impossible. Anybody with two mail ad
 83. Only files with a name that we've made up can be fetched, and always the whole photo. An error is never kept for a year.
 84. An order has no photo in it. It says what was ordered, and not what it looked like.
 
-Still missing, on purpose, until café 7: a limit on how often somebody may try to log in, and a list of stolen passwords. Until then, the program should stay on your own computer (`HOST`).
+### Sign in with Google
+
+85. Google's permanent number for a person decides who it is, and never the address: people can change that one.
+86. Somebody new gets an account without a password. An address that Google hasn't checked is refused. A name that we can't use becomes "Guest".
+87. If there's an account with this address already, its password is needed once, within ten minutes. After that, both ways lead to the same account, and there's a mail about it.
+88. Another website can't start the sign-in. Whoever comes back from Google must be the same browser that went there. It works once, and for ten minutes. A caught address is worthless to anybody else.
+89. A stolen code is worthless, too: Google only accepts it together with a secret that never leaves the café (PKCE).
+90. The ticket from Google is checked completely: the signature, who made it, for whom, until when, and that it belongs to this very login.
+91. Cancelled, too late, or no Google: the visitor lands on the login page, with the reason in the address. Everything else in the café goes on.
+92. Somebody without a password can get one, with "password forgotten". That also ends the connection with Google, until they've shown the new password once (case 87): the address may belong to somebody else by now.
+93. The phone number doesn't come from Google. It's asked with each order, as before.
+
+### Limits, stolen passwords and the log
+
+94. One visitor (that is, one internet connection) has 60 tries in 15 minutes for everything about logging in, passwords and new accounts together. After that: 429 `too_many_attempts`, and `Retry-After` says how long. The menu and the orders go on.
+95. One account can be tried 100 times in 15 minutes, no matter from how many computers. How many are left isn't told: that would show whether somebody else has just tried. While somebody does that, its owner can't log in with the password either. Google, "password forgotten" and devices that are logged in go on working.
+96. What a visitor says about their own address is only believed if it comes from our own proxy (`PROXIES`).
+97. A password from the list of stolen ones is refused wherever one is chosen. The list only gets five characters of a hash. If it doesn't answer, the café goes on without it.
+98. Each request is one line in the log: method, the pattern of the address, status, duration, and a number that's also in the answer (`X-Request-Id`). No addresses, names, cookies, passwords or search words.
+99. `/health` says that the program is alive, and `/health/ready` that it can work.
 
 ## What was in the first contract
 

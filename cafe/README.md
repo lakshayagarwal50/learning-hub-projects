@@ -10,6 +10,7 @@ The API of a small café, which grows step by step. Built with Express, Mongoose
 | Café 4 | roles: customer, staff and manager. The menu key is gone | `cafe-4` |
 | Café 5 | ordering ahead, the life of an order, opening hours | `cafe-5` |
 | Café 6 | photos of the dishes | `cafe-6` |
+| Café 7 | Sign in with Google, limits, stolen passwords, a proper log | `cafe-7` |
 
 ## Start
 
@@ -72,7 +73,30 @@ curl localhost:3000/openapi.json
 
 (`MENU_KEY`, from café 2, is gone. You can take it out of your `.env`.)
 
-**Don't put it on the open internet yet.** Nothing stops anybody from trying passwords all day long. That comes in café 7.
+### Sign in with Google
+
+For practising, you don't need an account with Google. A stand-in plays Google on your own computer ([emulate](https://github.com/vercel-labs/emulate)):
+
+1. In `.env`, take away the `#` in front of the three `GOOGLE_…` lines.
+2. `npm run google` in one terminal, and `npm start` in another.
+3. Open `http://localhost:3000/login/google` in the browser, and choose Asha.
+4. You land on `http://localhost:3000/`. There's no website yet, so it says `not_found`. But `http://localhost:3000/me` knows who you are.
+
+With the real Google: create an OAuth client for a web application in the [Google Cloud console](https://console.cloud.google.com), with `http://localhost:3000/login/google/callback` as the redirect URI.
+Put its id and its secret into `.env`, and leave `GOOGLE_ISSUER` out. The secret never belongs into Git.
+
+### The log
+
+The log is JSON, one line for each request. Two ways to read it more easily:
+
+```sh
+npm start | grep '"level":"error"'
+npx pino-pretty --version  # an optional tool that makes it colourful: npm start | npx pino-pretty
+```
+
+### Before it goes on the open internet
+
+It needs HTTPS and a proxy in front of it. Set `PROXIES` to the number of your own proxies, and `APP_URL` to the real address. The limits are counted in memory: with several servers, each one would count for itself.
 
 ### Starting again
 
@@ -119,18 +143,20 @@ The code stays the same. Only the address in `.env` changes:
 1. In [MongoDB Atlas](https://www.mongodb.com/docs/atlas/getting-started/), create a free cluster and a database user, and add your own IP address to the IP access list.
 2. Copy the address (`mongodb+srv://…`) into `.env` as `MONGODB_URL`. Fill in the password, and write `cafe` after the slash.
    Characters such as `@`, `/` or `:` in the password must be percent-encoded: `@` becomes `%40`.
-3. For the tests: `TEST_MONGODB_URL='mongodb+srv://…' npm test`. Six tests that need a direct line to MongoDB are skipped.
+3. For the tests: `TEST_MONGODB_URL='mongodb+srv://…' npm test`. Tests that need a direct line to MongoDB are skipped.
 
 ## The files
 
 - `RULES.md`: what it must do, including the awkward cases
 - `DECISIONS.md`: what was chosen, what was rejected, and why
-- `src/`: `server.ts` starts and stops, `app.ts` puts the parts together, `database.ts` connects, `config.ts` checks the settings, `body.ts` reads JSON, `checks.ts` says what's wrong with it, `origin.ts` turns other websites away, `later.ts` does what nobody has to wait for, `queue.ts` does things one by one, `errors.ts` turns errors into answers, `openapi.ts` describes the API, `seed.ts` fills an empty menu, `make-manager.ts` makes the first manager
+- `src/`: `server.ts` starts and stops, `app.ts` puts the parts together, `database.ts` connects, `config.ts` checks the settings, `body.ts` reads JSON, `checks.ts` says what's wrong with it, `origin.ts` turns other websites away, `later.ts` does what nobody has to wait for, `queue.ts` does things one by one, `errors.ts` turns errors into answers, `limits.ts` counts attempts, `log.ts` writes the log, `openapi.ts` describes the API, `seed.ts` fills an empty menu, `make-manager.ts` makes the first manager
 - `src/menu/`: `routes.ts` (addresses), `schemas.ts` (what may come in, and what goes out), `filter.ts` (checks the filters), `store.ts` (asks the database), `models.ts` (what a dish is in the database),
   `sample.ts` (Meera's menu)
-- `src/accounts/`: `routes.ts` (addresses), `accounts.ts` (what happens), `schemas.ts`, `models.ts`, `password.ts` (the slow hash), `token.ts` (for cookies and links), `cookie.ts`, `mails.ts`, `roles.ts` (who may do what), `guards.ts` (asks that at the door)
+- `src/accounts/`: `routes.ts` (addresses), `accounts.ts` (what happens), `schemas.ts`, `models.ts`, `password.ts` (the slow hash), `token.ts` (for cookies and links), `cookie.ts`, `mails.ts`, `roles.ts` (who may do what), `guards.ts` (asks that at the door), `stolen.ts` (the list of stolen passwords)
+- `src/google/`: `client.ts` (talks to Google, and checks the ticket), `logins.ts` (who is that here?), `models.ts`, `routes.ts`
 - `src/staff/`: who works here. `routes.ts`, `staff.ts`, `schemas.ts`
 - `src/photos/`: `upload.ts` (reads the form), `picture.ts` (makes a clean, small photo), `folder.ts` (where the files are), `photos.ts` (file and dish together), `routes.ts`
 - `src/hours/`: when orders are taken
 - `src/orders/`: `status.ts` (the life of an order, in one table), `orders.ts` (what happens), `cursor.ts` (the bookmark between pages), `routes.ts`, `schemas.ts`, `models.ts`
-- `test/`: `photos.test.ts` (photos), `orders.test.ts` (ordering), `accounts.test.ts` (accounts), `staff.test.ts` (roles), `menu.test.ts` (what visitors see), `changes.test.ts` (changing the menu), `openapi.test.ts` (is the description true?), `config.test.ts` (settings), `models.test.ts` (what the database lets in), `program.test.ts` (starting and stopping), `outage.test.ts` (no database)
+- `practice-google.yaml`: who exists in the stand-in for Google
+- `test/`: `google.test.ts` (Google), `security.test.ts` (limits, stolen passwords, the log), `photos.test.ts` (photos), `orders.test.ts` (ordering), `accounts.test.ts` (accounts), `staff.test.ts` (roles), `menu.test.ts` (what visitors see), `changes.test.ts` (changing the menu), `openapi.test.ts` (is the description true?), `config.test.ts` (settings), `models.test.ts` (what the database lets in), `program.test.ts` (starting and stopping), `outage.test.ts` (no database)

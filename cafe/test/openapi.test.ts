@@ -2,12 +2,19 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { apiDescription } from '../src/openapi.ts';
+import type { Google } from '../src/google/client.ts';
 import { formWith, photoForm } from './pictures.ts';
 import { ASHA, everyDay, fill, MANAGER, startAccounts } from './helpers.ts';
 
+// A Google that believes everything: the code is the person's address
+const google: Google = {
+  loginUrl: async ({ state }) => `https://google.example/?state=${state}`,
+  whoIs: async ({ code }) => ({ googleId: code, email: code, emailVerified: true, name: 'X' }),
+};
+
 // The café with a menu and with Asha and Meera, who are logged in
 async function startCafe(t: TestContext) {
-  const cafe = await startAccounts(t);
+  const cafe = await startAccounts(t, { google });
   const { dishes } = await fill(cafe.connection);
   const user = await cafe.signUp();
   const asha = cafe.browser();
@@ -40,18 +47,19 @@ test('it lists exactly the methods that the server allows', async (t) => {
   }
 });
 
-test('it says which requests need a login', async (t) => {
+test('it says which requests need a login, and which ones are counted', async (t) => {
   const { send, dishes } = await startCafe(t);
   for (const { path, method, security, responses } of operations) {
-    const { status, body } = await send(path.replace('{id}', String(dishes[0]!._id)).replace('{name}', 'x'), method, undefined, null);
+    const { status, body, headers } = await send(path.replace('{id}', String(dishes[0]!._id)).replace('{name}', 'x'), method, undefined, null);
     const { error } = body ?? {};
     assert.deepEqual(security?.map((kind) => Object.keys(kind)[0]), error?.code === 'not_logged_in' ? ['session'] : undefined, `${method} ${path}`);
     assert.ok(responses[String(status)], `${method} ${path}: ${status} is not described`);
+    assert.equal('429' in responses, headers.has('ratelimit'), `${method} ${path}: is there a limit?`);
   }
 });
 
 test('every status that is described can really happen, and the other way round', async (t) => {
-  const { send, port, dishes, asha, meera, user, browser, mailed, hire, clock } = await startCafe(t);
+  const { send, port, dishes, asha, meera, user, browser, mailed, signUp, hire, clock } = await startCafe(t);
   const lata = await hire('customer', 'lata');
   const order = (more: object = {}, headers: Record<string, string> = {}) => lata.post('/orders', { items: [{ dish: String(dishes[0]!._id), quantity: 1 }], totalInPaise: 1500, phone: '1234567', ...more }, { 'idempotency-key': 'k', ...headers });
   const myOrder = async () => `/orders/${(await lata.get('/orders')).body.orders[0].id}`;
@@ -62,6 +70,18 @@ test('every status that is described can really happen, and the other way round'
     fetch(`http://127.0.0.1:${port}${path}`, { method, body: 'x', headers: { cookie: `session=${MANAGER}`, 'content-type': 'text/plain' } });
   const foreign = { 'sec-fetch-site': 'cross-site' };
   const bad = (path: string) => [() => asha.post(path, {}), () => asha.post(path, big), () => asha.post(path, {}, { 'content-type': 'text/plain' }), () => asha.post(path, {}, foreign)];
+  const visit = (path: string) => browser().get(path);
+  const comeBack = async (email: string, visitor = browser()) => { // from Google
+    const { headers } = await visitor.get('/login/google');
+    const state = new URL(headers.get('location')!).searchParams.get('state');
+    return visitor.get(`/login/google/callback?state=${state}&code=${email}`);
+  };
+  const connecting = async (email: string) => { // and there's an account with this address already
+    if (email !== 'g@example.com') await signUp(email);
+    const visitor = browser();
+    await comeBack(email, visitor);
+    return visitor;
+  };
   const third = `/dishes/${dishes[2]!._id}`;
   const none = `/dishes/${'0'.repeat(24)}`;
   const unreadable = '/dishes/%E0%A4%A';
@@ -106,14 +126,19 @@ test('every status that is described can really happen, and the other way round'
       }
       return meera.delete(`/blocked-customers/${lata.id}`);
     }, () => meera.delete('/blocked-customers/x'), () => meera.delete('/blocked-customers/%E0%A4%A'), () => lata.delete('/blocked-customers/x'), () => browser().delete('/blocked-customers/x')],
+    signInWithGoogle: [() => visit('/login/google')],
+    backFromGoogle: [() => comeBack('new@example.com')],
+    connectGoogle: [async () => { await signUp('g@example.com'); return (await connecting('g@example.com')).post('/login/google/connect', { password: ASHA.password }); },
+      async () => (await connecting('g2@example.com')).post('/login/google/connect', { password: 'wrong' }), ...bad('/login/google/connect')],
     health: [() => send('/health')],
+    ready: [() => send('/health/ready')],
     describeApi: [() => send('/openapi.json')],
     putPhoto: [async () => meera.put(`${third}/photo`, await photoForm()), () => meera.put(`${third}/photo`, new FormData()), async () => meera.put(`${none}/photo`, await photoForm()), () => browser().put(`${third}/photo`), async () => meera.put(`${third}/photo`, await photoForm(), foreign),
       () => meera.put(`${third}/photo`, {}), () => meera.put(`${third}/photo`, formWith(Buffer.alloc(11 * 1024 * 1024)))],
     getPhoto: [async () => fetch(`http://127.0.0.1:${port}${(await meera.put(`${third}/photo`, await photoForm())).body.photo}`), () => send('/photos/x'), () => send('/photos/%E0%A4%A')],
     deletePhoto: [() => meera.delete(`${third}/photo`), () => meera.delete(`${third}/photo`), () => meera.delete('/dishes/%E0%A4%A/photo'), () => browser().delete(`${third}/photo`), () => meera.delete(`${third}/photo`, foreign)],
   };
-  const elsewhere = ['500', '503']; // a bug, no database: other tests show these
+  const elsewhere = ['429', '500', '503']; // too many attempts, a bug, no database: other tests show these
   for (const { operationId, responses } of operations) {
     const seen = new Set<string>();
     for (const ask of provoked[operationId]!) {
@@ -123,7 +148,7 @@ test('every status that is described can really happen, and the other way round'
       if (operationId === 'createDish' && status === 201) assert.ok((responses['201'] as any).headers.Location);
     }
     assert.deepEqual(Object.keys(responses).filter((status) => !elsewhere.includes(status)), [...seen].sort(), operationId);
-    assert.deepEqual(['500', '503'].filter((status) => status in responses), ['health', 'describeApi'].includes(operationId) ? [] : operationId === 'getPhoto' ? ['500'] : ['500', '503'], operationId);
+    assert.deepEqual(['500', '503'].filter((status) => status in responses), ['health', 'describeApi'].includes(operationId) ? [] : operationId === 'ready' ? ['503'] : operationId === 'getPhoto' ? ['500'] : ['500', '503'], operationId);
   }
 });
 
