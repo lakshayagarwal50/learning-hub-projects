@@ -1,8 +1,8 @@
 {
   "name": "cafe",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "private": true,
-  "description": "Café 2: the menu of Meera's café, as an HTTP API. Express, Mongoose, Zod and TypeScript.",
+  "description": "Café 3: Meera's café with a menu and accounts, as an HTTP API. Express, Mongoose, Zod and TypeScript.",
   "type": "module",
   "engines": {
     "node": ">=26"

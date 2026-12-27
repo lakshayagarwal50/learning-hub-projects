@@ -1,5 +1,6 @@
 // The API's description of itself, for programs. The fields and limits come from the schemas that check the input.
 import { z } from 'zod';
+import { emailOnly, login, newAccount, passwordChange, reset, user } from './accounts/schemas.ts';
 import { category, dish, dishChange, dishFilter, newDish } from './menu/schemas.ts';
 
 // io: 'input' describes what's sent, before trim and defaults. For the answers, it leaves room for new fields:
@@ -22,15 +23,25 @@ const problems = (texts: Record<number, string>) =>
 
 const OUR_SIDE = { 500: 'internal_error', 503: 'database_unavailable' };
 const header = (name: string, description: string) => ({ [name]: { description, schema: { type: 'string' } } });
-const NO_KEY = { 401: 'unauthorized', 403: 'read_only' };
+const NO_KEY = { 401: 'unauthorized', 403: 'read_only, foreign_site' };
 const BAD_BODY = { 400: 'invalid_dish, invalid_json', 409: 'name_taken', 413: 'body_too_large', 415: 'unsupported_media_type' };
 const needsKey = { security: [{ menuKey: [] }] };
+const LOGIN = { 401: 'not_logged_in' };
+const needsLogin = { security: [{ session: [] }] };
+const setsCookie = { headers: header('Set-Cookie', 'The session') };
+// All of these take a JSON body, and can go wrong in the same ways.
+const withBody = (name: string, texts: Record<number, string> = {}) => ({
+  requestBody: { required: true, content: json(ref(name)) },
+  responses: problems({ 400: 'invalid_input, invalid_json', 403: 'foreign_site', 413: BAD_BODY[413], 415: BAD_BODY[415], ...OUR_SIDE, ...texts }),
+});
+const post = (operationId: string, summary: string, { responses, ...more }: ReturnType<typeof withBody>, success: object, extra: object = {}) =>
+  ({ post: { summary, operationId, ...extra, ...more, responses: { ...success, ...responses } } });
 const id = { name: 'id', in: 'path', required: true, schema: { type: 'string' } };
 const filters = Object.entries(describe(dishFilter).properties ?? {}).map(([name, schema]) => ({ name, in: 'query', schema }));
 
 export const apiDescription = {
   openapi: '3.1.1',
-  info: { title: "Meera's café", version: '2.0.0', description: 'The menu: read it, and change it with the key. Every error has a code.' },
+  info: { title: "Meera's café", version: '3.0.0', description: 'The menu, and accounts. Every error has a code. Any change can be refused with 403 foreign_site, if another website is behind it.' },
   paths: {
     '/dishes': {
       get: {
@@ -69,6 +80,30 @@ export const apiDescription = {
         responses: { 200: answer('The categories', list('Category')), ...problems(OUR_SIDE) },
       },
     },
+    '/signup': post('signUp', 'Ask for an account: a link comes by mail', withBody('EmailOnly'), { 202: { description: 'Always the same, whether there is an account or not' } }),
+    '/signup/finish': post('finishSignup', 'Choose a name and a password, with the token from the mail', withBody('NewAccount', { 400: 'invalid_input, invalid_json, invalid_link' }), { 201: answer('The new user, not logged in yet', ref('User')) }),
+    '/login': post('logIn', 'Log in on this device', withBody('Login', { 401: 'wrong_login' }), { 200: { ...answer('The user', ref('User')), ...setsCookie } }),
+    '/logout': {
+      post: {
+        summary: 'Log out on this device', operationId: 'logOut',
+        responses: { 204: { description: 'Logged out, or never was logged in', ...setsCookie }, ...problems({ 403: 'foreign_site', ...OUR_SIDE }) },
+      },
+    },
+    '/me': {
+      get: {
+        summary: 'Who is logged in?', operationId: 'whoAmI', ...needsLogin,
+        responses: { 200: answer('The user', ref('User')), ...problems({ ...LOGIN, ...OUR_SIDE }) },
+      },
+    },
+    '/me/password': post('changePassword', 'Change the password, and log out all other devices', withBody('PasswordChange', { ...LOGIN, 403: 'wrong_password, foreign_site' }), { 204: { description: 'Changed', ...setsCookie } }, needsLogin),
+    '/me/sessions': {
+      delete: {
+        summary: 'Log out everywhere', operationId: 'logOutEverywhere', ...needsLogin,
+        responses: { 204: { description: 'Logged out', ...setsCookie }, ...problems({ ...LOGIN, 403: 'foreign_site', ...OUR_SIDE }) },
+      },
+    },
+    '/password-reset': post('requestReset', 'Password forgotten: a link comes by mail', withBody('EmailOnly'), { 202: { description: 'Always the same, whether there is an account or not' } }),
+    '/password-reset/finish': post('finishReset', 'Choose a new password, with the token from the mail', withBody('Reset', { 400: 'invalid_input, invalid_json, invalid_link' }), { 204: { description: 'Changed, and logged out everywhere' } }),
     '/health': {
       get: {
         summary: 'Is the server alive?', operationId: 'health',
@@ -82,8 +117,9 @@ export const apiDescription = {
   components: {
     schemas: {
       Dish: describe(dish), NewDish: describe(newDish), DishChange: { ...describe(dishChange), minProperties: 1 },
+      User: describe(user), EmailOnly: describe(emailOnly), NewAccount: describe(newAccount), Reset: describe(reset), Login: describe(login), PasswordChange: describe(passwordChange),
       Category: describe(category), Error: describe(error),
     },
-    securitySchemes: { menuKey: { type: 'http', scheme: 'bearer' } },
+    securitySchemes: { menuKey: { type: 'http', scheme: 'bearer' }, session: { type: 'apiKey', in: 'cookie', name: '__Host-session', description: 'On localhost, without https, it is only called session' } },
   },
 };

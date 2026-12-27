@@ -1,18 +1,24 @@
 // Puts everything together. Each part of the café brings its own routes.
 import express, { type Express } from 'express';
+import type { Accounts } from './accounts/accounts.ts';
+import { sessionCookie } from './accounts/cookie.ts';
+import { accountRoutes } from './accounts/routes.ts';
 import { allowOnly, errorHandler, notFound, type LogError } from './errors.ts';
 import { requireKey } from './key.ts';
 import { menuRoutes } from './menu/routes.ts';
 import type { MenuStore } from './menu/store.ts';
 import { apiDescription } from './openapi.ts';
+import { ownSiteOnly } from './origin.ts';
 
-export type AppParts = { menu: MenuStore; menuKey?: string | undefined; logError?: LogError };
+export type AppParts = { menu: MenuStore; accounts: Accounts; appUrl: string; menuKey?: string | undefined; logError?: LogError };
 
-export function createApp({ menu, menuKey, logError = console.error }: AppParts): Express {
+export function createApp({ menu, accounts, appUrl, menuKey, logError = console.error }: AppParts): Express {
   const app = express();
   app.disable('x-powered-by');
   app.enable('case sensitive routing'); // /HEALTH is not /health
   app.enable('strict routing'); //         and neither is /health/
+
+  app.use(ownSiteOnly(appUrl));
 
   app.route('/health')
     .get((req, res) => { res.json({ status: 'ok' }); })
@@ -23,6 +29,7 @@ export function createApp({ menu, menuKey, logError = console.error }: AppParts)
     .all(allowOnly('GET, HEAD'));
 
   app.use(menuRoutes(menu, requireKey(menuKey)));
+  app.use(accountRoutes(accounts, sessionCookie(appUrl)));
 
   app.use(notFound);
   app.use(errorHandler(logError)); // last, so that it catches everything from above

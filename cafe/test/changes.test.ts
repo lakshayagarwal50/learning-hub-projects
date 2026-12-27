@@ -5,7 +5,7 @@ import { text as readAll } from 'node:stream/consumers';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { checkBody } from '../src/menu/checks.ts';
+import { checkBody } from '../src/checks.ts';
 import { dishChange, newDish } from '../src/menu/schemas.ts';
 import { KEY, startCafe } from './helpers.ts';
 
@@ -76,8 +76,8 @@ test('text is tidied up: trimmed, and é is one character', async (t) => {
 
 test('what the check returns is clean already, before the database tidies up again', () => {
   const sent = { ...idli, name: '  Frappe\u0301 ', category: 'drinks' };
-  assert.deepEqual(checkBody(newDish, sent), { ...sent, name: 'Frapp\u00e9', description: '', soldOut: false });
-  assert.deepEqual(checkBody(dishChange, { description: ' x ' }), { description: 'x' }); // and nothing is filled in
+  assert.deepEqual(checkBody(newDish, sent, 'x'), { ...sent, name: 'Frapp\u00e9', description: '', soldOut: false });
+  assert.deepEqual(checkBody(dishChange, { description: ' x ' }, 'x'), { description: 'x' }); // and nothing is filled in
 });
 
 // Each of these is wrong in exactly one field, whether it's a new dish or a change.

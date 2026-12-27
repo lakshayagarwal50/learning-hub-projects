@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMenuStore } from '../src/menu/store.ts';
-import { brokenStore, freshDatabase, serve, startCafe } from './helpers.ts';
+import { brokenMenu, freshDatabase, serve, startCafe } from './helpers.ts';
 
 const names = (res: { body: { name: string }[] }) => res.body.map((dish) => dish.name);
 
@@ -37,7 +37,7 @@ test('categories, in the order of the menu', async (t) => {
 });
 
 test('no dishes at all: an empty list', async (t) => {
-  const { send } = await serve(t, await createMenuStore(freshDatabase(t).connection));
+  const { send } = await serve(t, { menu: await createMenuStore(freshDatabase(t).connection) });
   for (const path of ['/dishes', '/categories']) {
     const res = await send(path);
     assert.deepEqual([res.status, res.body], [200, []]);
@@ -181,7 +181,7 @@ test('health, JSON everywhere, and no word about the framework', async (t) => {
 test('a bug of ours: 500, details only in the log', async (t) => {
   const lookalikes = [new Error('secret'), Object.assign(new Error('secret'), { status: 418 }), new URIError('secret')];
   for (const bug of lookalikes) {
-    const { send, errors } = await serve(t, brokenStore(bug));
+    const { send, errors } = await serve(t, { menu: brokenMenu(bug) });
     const tea = { name: 'tea', priceInPaise: 1, vegetarian: true, category: 'drinks' };
     const requests = [['/dishes'], ['/dishes/1'], ['/categories'], ['/dishes', 'POST', tea], ['/dishes/1', 'PATCH', tea], ['/dishes/1', 'DELETE']] as const;
     for (const [path, method, body] of requests) {

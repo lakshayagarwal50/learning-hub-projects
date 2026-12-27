@@ -1,14 +1,6 @@
 // What goes in and what comes out, in one place. The checks, the types and /openapi.json are all made from this.
 import { z } from 'zod';
-
-// One message if the field isn't there, and another if it's the wrong kind of thing.
-const must = (message: string) => ({ error: (issue: { input?: unknown }) => (issue.input === undefined ? 'is missing' : message) });
-
-// trim and normalize come first, so that the limits count what's really saved. é becomes one character.
-const text = (max: number) => z.string(must('must be text')).trim().normalize('NFC')
-  .max(max, `must have at most ${max} characters`)
-  .refine((value) => value.isWellFormed() && !/\p{Cc}/u.test(value), 'must not contain control characters or half an emoji')
-  .describe('No control characters, such as line breaks'); // JSON Schema has no word for the rule above, so it's said in a sentence
+import { must, text } from '../fields.ts';
 
 const fields = {
   name: text(80).min(1, 'must not be empty').regex(/[\p{L}\p{N}]/u, 'must contain a letter or a digit'),

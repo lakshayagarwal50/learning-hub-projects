@@ -1,4 +1,4 @@
-// Lets only those through who know the secret key. Café 3 replaces this with real logins.
+// Lets only those through who know the secret key. There are logins now, but no roles yet: café 4 replaces this.
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { RequestHandler } from 'express';
 import { HttpError } from './errors.ts';

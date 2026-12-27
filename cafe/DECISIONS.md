@@ -109,3 +109,48 @@ went unnoticed, and the test for "the key comes first" would have passed with th
 
 **35. Left as it is.** `npm run seed` also refuses to run if `PORT` is wrong, although it doesn't need it: one file, one check. Characters that change the direction of writing are allowed in names,
 because Arabic and Hebrew need them.
+
+## Café 3
+
+**36. Sessions in the database, and no JWT.** The cookie holds a random number, and the server looks up who that is. So logging out works at once, on every device. A JWT would save the lookup, but it's valid until
+it expires, whatever happens. With one server and one database, the lookup takes about a millisecond. Rejected as well: a short token plus a refresh token. That's twice as much to get wrong, for something we don't need.
+
+**37. Argon2id from Node itself.** It's the first choice of OWASP, and `node:crypto` has it since version 24.7, so there's no package to install. We use the least that OWASP recommends (19 MiB, 2 rounds, 1 lane): about 20 ms
+here. The settings are saved with each hash, so they can be raised later.
+
+**38. Name and password are chosen after the mail, not before.** Usually, a signup form asks for name, address and password at once. Then somebody can sign up with **Ravi's** address and a password of their own, and
+wait until he clicks on "confirm" without thinking. From then on, they share an account. Here, only the owner of the mailbox ever chooses anything. Two more things get simpler: there are no unconfirmed accounts
+that have to be cleared away, and nobody can block an address. The price: one more step for the visitor.
+
+**39. Nobody finds out who has an account.** The same status, the same text, and about the same time. When signing up and resetting, everything that depends on the answer happens after it. When logging in without an account,
+we calculate a hash for nothing. The price: "This address is taken" would be friendlier. The mail says it instead.
+
+**40. A number instead of deleting.** Each user has a `version`, and sessions and links remember it. "Log out everywhere" adds one, in a single step together with the new password. Rejected: deleting all sessions. A login that has
+just checked the **old** password could still save its session a moment after the deleting, and a thief would stay in.
+
+**41. Tokens are stored as hashes, too.** Whoever reads a stolen backup can't log in with it. SHA-256 is enough: nobody can guess 32 random bytes, however fast they are. A password is different, people choose it.
+
+**42. 15 characters, and hardly any other demands.** (Only 5 different ones, against `aaaaaaaaaaaaaaa`.) That's what NIST asks for if the password is all there is (SP 800-63B-4, 2025). "One digit, one capital letter" leads to `Password1`. We don't check a list of stolen
+passwords yet: a good one is too big, or a service on the internet. Café 7 decides that.
+
+**43. `SameSite=Lax`, and we also ask where a request comes from.** `Lax` keeps other websites from sending the cookie along with a `POST`. But a neighbour such as `blog.cafe.example` counts as the same site. `Sec-Fetch-Site` tells them apart,
+and it also stops somebody from logging a visitor in to **their** account. Rejected: a CSRF token. That needs more code on both sides, for the same result in all browsers since 2023.
+
+**44. No parser for cookies.** We need one cookie, and that's one line. `cookie-parser` would be one more package.
+
+**45. The key stays.** There are logins now, but no roles. If a login were enough, every customer could change the prices. Café 4 brings roles, and then the key goes.
+
+**46. Mails are only printed.** A real mail service needs an account and a secret of its own. `SendMail` is a single function, so there's one place to change later.
+
+**47. Left for café 7: a limit on attempts.** Without it, somebody can try passwords all day long, or make the server calculate hashes until nobody else gets a turn. So the café stays on `127.0.0.1` until then.
+At most three open links per address and purpose keep at least the mailboxes from being flooded.
+
+**48. An independent review.** It found two bugs in the links for a new password. Dead links still counted as open: a thief who had changed the password could thereby keep the owner from getting a new link for an hour.
+And whoever clicked on an old link destroyed the new one along with it. Also fixed: under heavy load, the time gave away who has an account. 1000 requests at the same moment got 96 mails instead of three. And a
+stranger could choose the **name** on Ravi's account, because it was asked for before the mail. Now the name comes after it, like the password.
+
+**49. Left as it is: a visitor who hangs up while the program is stopping.** Then nobody waits for the rest of their request. In one of six tries, a new password was saved, but the mail about it was lost. That would need a list
+of all running requests, for a very rare moment.
+
+**50. 344 deliberate faults, all noticed in the end.** At first, 16 weren't, and there are better tests for them now. The nicest one: "log out everywhere" logged out **everybody**. The first run was worthless, by the way:
+the computer was so busy that even unchanged copies failed. Since then, an unchanged copy runs along with every 24 faults.

@@ -4,7 +4,8 @@ What the app must do, written before the code. The tests in `test/` check them. 
 10 seconds, and the default port, host and database address.
 
 **Café 1** was the menu, only for reading. **Café 2** lets Meera change it: add a dish, change it, take it away. Everything that comes in is checked.
-There are no logins yet (café 3), so changes need a **secret key**. And the API describes itself, in `/openapi.json`.
+Changes need a **secret key**. And the API describes itself, in `/openapi.json`. **Café 3** gives people accounts: signing up, logging in and out, and a new password if
+the old one is forgotten. A customer still can't change the menu: who may do what comes in café 4, and until then, the key stays.
 
 ## A dish
 
@@ -58,6 +59,35 @@ position on the menu, which stays inside. No two categories have the same positi
 **The key** is in the program's environment, as `MENU_KEY`: 20 to 200 visible ASCII characters, without spaces. It's sent as `Authorization: Bearer <key>`.
 If no key is set, the menu is read-only.
 
+## Accounts
+
+| Field | Rules |
+|---|---|
+| `name` | 1 to 80 characters, with at least one letter or digit. Trimmed, and without control characters |
+| `email` | a valid address, up to 254 characters. Capital letters don't count, and it's kept in small letters. Never twice |
+| `password` | 15 to 200 characters, at least 5 different ones. Everything is allowed, spaces and emojis too, and nothing else is demanded |
+
+A password is never stored, only its slow hash (Argon2id). It's never in an answer, a mail or the log. A **user** in an answer is `{ "id", "name", "email" }`.
+
+| Request | Body | Does | Success |
+|---|---|---|---|
+| `POST /signup` | `email` | sends a mail with a link | 202, no body, **always the same** |
+| `POST /signup/finish` | `token`, `name`, `password` | opens the account | 201, the user. Not logged in yet |
+| `POST /login` | `email`, `password` | logs in, on this device | 200, the user, and the cookie |
+| `POST /logout` | none | logs out, on this device | 204, even if nobody was logged in |
+| `GET /me` | | says who's logged in | 200, the user |
+| `POST /me/password` | `current`, `password` | changes the password, and logs out all other devices | 204, and a new cookie |
+| `DELETE /me/sessions` | | logs out everywhere. Open links for a new password are worthless then, too | 204 |
+| `POST /password-reset` | `email` | sends a mail with a link | 202, no body, **always the same** |
+| `POST /password-reset/finish` | `token`, `password` | sets the new password, and logs out everywhere | 204. Not logged in yet |
+
+**The cookie** holds 32 random bytes, and nothing about the user. `HttpOnly`, `SameSite=Lax`, for the whole site, 30 days after logging in. If `APP_URL` begins with `https`, it's also `Secure` and
+called `__Host-session`, otherwise `session`. The database only knows its hash.
+
+**The links** lead to a page of the website (`APP_URL`), with the token after a `#`. They're valid for one hour, and once. The database only knows their hashes, too.
+
+**Mails** aren't really sent yet. They're printed where the program runs.
+
 ## When something's wrong
 
 Every error is JSON in the same shape: `{ "error": { "code": "not_found", "message": "…" } }`. `invalid_dish` also has `fields`, if single fields are
@@ -76,6 +106,12 @@ to blame, with one message for each: `{ "error": { "code": "invalid_dish", "mess
 | another dish has this name already | 409 | `name_taken` |
 | the key is missing or wrong | 401 | `unauthorized`, and `WWW-Authenticate: Bearer` |
 | no key is set in the program, so nobody can change anything | 403 | `read_only` |
+| a field about an account is missing, wrong or unknown | 400 | `invalid_input`, with `fields` like `invalid_dish` |
+| the link is unknown, used, or too old | 400 | `invalid_link` |
+| wrong password, or no such account | 401 | `wrong_login`, **the same for both** |
+| nobody is logged in, or not any more | 401 | `not_logged_in` |
+| the current password is wrong, when changing it | 403 | `wrong_password` |
+| a browser says that another website is behind a `POST`, `PATCH` or `DELETE` | 403 | `foreign_site` |
 | the database can't be reached, doesn't answer in time, or is just shutting down | 503 | `database_unavailable`, usually within 10 seconds |
 | a bug in our own code | 500 | `internal_error`. Details go to the log, never to the visitor |
 
@@ -102,8 +138,8 @@ What isn't proper HTTP at all (a broken first line, headers that are far too lar
     works again without a restart.
 16. On `SIGTERM` or Ctrl+C, once the program is listening, running requests are finished first, then the database is closed, and the program ends with code 0. If it takes longer than 10
     seconds, it ends anyway, with code 1.
-17. Wrong settings (`PORT`, `MENU_KEY`) stop the program at the start, before it connects. It names **all** of them at once, and never shows the key.
-18. `npm run seed` only fills an **empty** database. If there's anything in it already, it changes nothing, and ends with code 1. If two run at the same
+17. Wrong settings (`PORT`, `MENU_KEY`, `APP_URL`) stop the program at the start, before it connects. It names **all** of them at once, and never shows the key.
+18. `npm run seed` only fills an **empty** menu. If there's a dish or a category already, it changes nothing, and ends with code 1. If two run at the same
     moment, one fills it, and the other ends with code 1.
 19. Addresses are strict: `/Dishes` and `/dishes/` are 404. No answer says which framework we use.
 
@@ -113,7 +149,7 @@ What isn't proper HTTP at all (a broken first line, headers that are far too lar
 21. **All** wrong fields are reported at once, each with one message. An unknown field such as `price` is an error, too.
 22. A `PATCH` with only the price changes only the price. A dish that's sold out stays sold out.
 23. The key is checked first of all. Without it, nobody finds out whether a dish exists or whether a body is right, and the body isn't read.
-    One exception: an address that can't be read at all is a 400 first.
+    Two exceptions come even earlier: an address that can't be read at all (400), and another website (case 45).
 24. If the body is wrong **and** the dish doesn't exist, the answer is 400. The body is checked first.
 25. Two requests that add the same name at the same moment: one gets 201, the other 409. That also makes a second try harmless, when the first answer was lost.
 26. `PATCH` with the dish's own name, or with other capital letters in it, is fine. That isn't a second dish.
@@ -125,6 +161,29 @@ What isn't proper HTTP at all (a broken first line, headers that are far too lar
 31. A body that's too large gets a real 413 answer, not a cut connection. If it says its size at the beginning, the answer comes at once.
     Otherwise, it comes when the upload has ended. If that never happens, Node hangs up after five minutes.
 32. Text that isn't UTF-8 is refused. Otherwise, `Café` would be saved as `Caf` with a � at the end, and nobody could repair that.
+
+### Accounts
+
+33. Nobody can find out who has an account. Signing up, logging in and a forgotten password give the same answer either way, and don't take noticeably longer.
+34. Somebody signs up with an address that has an account already: the answer is the same 202, but the mail says so, and has a link for a new password.
+35. Asha asks for an account with **Ravi's** address: only Ravi gets the link, and only he can choose the name and the password. Until then there is no account, so the address isn't blocked for him either.
+36. Whoever asks for the mail can't put a word of their own into it. Otherwise, strangers could write advertisements to anybody, from our address.
+37. Opening a link changes nothing. Only the `POST` with the token does. Mail programs like to open links by themselves.
+38. A link still works after a password that was too short. It's used up only by success. Two at the same moment: one wins, the other gets `invalid_link`.
+39. A new password, however it came about, ends all sessions and all older links for a new password, even one that's being made at that moment. The owner gets a mail about it.
+    Dead links don't get in the way of new ones, and a link that was asked for afterwards goes on working.
+40. At most three links are open for one address and one purpose. After that, there's the usual 202, but no mail, until one has run out. That's also true for a hundred requests at the same moment, as long as there's only one server.
+41. Logging in always makes a new cookie, and ends the session that this browser had before. A cookie that we didn't make is never accepted.
+42. Logging in on the phone doesn't log out the laptop.
+43. `é` can be typed in two ways that look the same. In a password, both are the same, too.
+44. Answers about a user aren't kept in any cache.
+45. Another website can't log anybody in or out, or change anything. The browser tells us where a request comes from (`Sec-Fetch-Site`, or `Origin`). Programs such as curl send neither, and are let through:
+    they don't have anybody else's cookie. This is checked before the address and the method: a foreign `PUT` gets a 403, not a 405.
+46. If the mail can't be sent, the visitor doesn't notice, but the log does. When the program stops, mails that are on their way are finished first.
+47. A logged-in customer can't change the menu. That needs the key.
+48. `APP_URL` must begin with `https://`. Only `localhost` and `127.0.0.1` may do without.
+
+Still missing, on purpose, until café 7: a limit on how often somebody may try to log in, and a list of stolen passwords. Until then, the program should stay on your own computer (`HOST`).
 
 ## What was in the first contract
 
