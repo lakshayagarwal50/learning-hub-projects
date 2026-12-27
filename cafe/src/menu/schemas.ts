@@ -39,6 +39,7 @@ export const dish = z.object({
   vegetarian: z.boolean(),
   soldOut: z.boolean(),
   category: category.nullable(), // null if its category is gone
+  photo: z.string().nullable(), // the photo's address, or null
 });
 
 export type NewDish = z.infer<typeof newDish>;

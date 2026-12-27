@@ -2,6 +2,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { apiDescription } from '../src/openapi.ts';
+import { formWith, photoForm } from './pictures.ts';
 import { ASHA, everyDay, fill, MANAGER, startAccounts } from './helpers.ts';
 
 // The café with a menu and with Asha and Meera, who are logged in
@@ -34,7 +35,7 @@ test('it lists exactly the methods that the server allows', async (t) => {
   const { send, dishes } = await startCafe(t);
   for (const path of Object.keys(apiDescription.paths)) {
     const described = operations.filter((op) => op.path === path).map((op) => op.method);
-    const res = await send(path.replace('{id}', String(dishes[0]!._id)), 'REPORT'); // nowhere allowed
+    const res = await send(path.replace('{id}', String(dishes[0]!._id)).replace('{name}', 'x'), 'REPORT'); // nowhere allowed
     assert.deepEqual(res.headers.get('allow')!.split(', ').filter((method) => method !== 'HEAD').sort(), described.sort(), path);
   }
 });
@@ -42,7 +43,7 @@ test('it lists exactly the methods that the server allows', async (t) => {
 test('it says which requests need a login', async (t) => {
   const { send, dishes } = await startCafe(t);
   for (const { path, method, security, responses } of operations) {
-    const { status, body } = await send(path.replace('{id}', String(dishes[0]!._id)), method, undefined, null);
+    const { status, body } = await send(path.replace('{id}', String(dishes[0]!._id)).replace('{name}', 'x'), method, undefined, null);
     const { error } = body ?? {};
     assert.deepEqual(security?.map((kind) => Object.keys(kind)[0]), error?.code === 'not_logged_in' ? ['session'] : undefined, `${method} ${path}`);
     assert.ok(responses[String(status)], `${method} ${path}: ${status} is not described`);
@@ -61,6 +62,7 @@ test('every status that is described can really happen, and the other way round'
     fetch(`http://127.0.0.1:${port}${path}`, { method, body: 'x', headers: { cookie: `session=${MANAGER}`, 'content-type': 'text/plain' } });
   const foreign = { 'sec-fetch-site': 'cross-site' };
   const bad = (path: string) => [() => asha.post(path, {}), () => asha.post(path, big), () => asha.post(path, {}, { 'content-type': 'text/plain' }), () => asha.post(path, {}, foreign)];
+  const third = `/dishes/${dishes[2]!._id}`;
   const none = `/dishes/${'0'.repeat(24)}`;
   const unreadable = '/dishes/%E0%A4%A';
   const provoked: Record<string, (() => Promise<{ status: number; headers: Headers }>)[]> = {
@@ -106,6 +108,10 @@ test('every status that is described can really happen, and the other way round'
     }, () => meera.delete('/blocked-customers/x'), () => meera.delete('/blocked-customers/%E0%A4%A'), () => lata.delete('/blocked-customers/x'), () => browser().delete('/blocked-customers/x')],
     health: [() => send('/health')],
     describeApi: [() => send('/openapi.json')],
+    putPhoto: [async () => meera.put(`${third}/photo`, await photoForm()), () => meera.put(`${third}/photo`, new FormData()), async () => meera.put(`${none}/photo`, await photoForm()), () => browser().put(`${third}/photo`), async () => meera.put(`${third}/photo`, await photoForm(), foreign),
+      () => meera.put(`${third}/photo`, {}), () => meera.put(`${third}/photo`, formWith(Buffer.alloc(11 * 1024 * 1024)))],
+    getPhoto: [async () => fetch(`http://127.0.0.1:${port}${(await meera.put(`${third}/photo`, await photoForm())).body.photo}`), () => send('/photos/x'), () => send('/photos/%E0%A4%A')],
+    deletePhoto: [() => meera.delete(`${third}/photo`), () => meera.delete(`${third}/photo`), () => meera.delete('/dishes/%E0%A4%A/photo'), () => browser().delete(`${third}/photo`), () => meera.delete(`${third}/photo`, foreign)],
   };
   const elsewhere = ['500', '503']; // a bug, no database: other tests show these
   for (const { operationId, responses } of operations) {
@@ -117,7 +123,7 @@ test('every status that is described can really happen, and the other way round'
       if (operationId === 'createDish' && status === 201) assert.ok((responses['201'] as any).headers.Location);
     }
     assert.deepEqual(Object.keys(responses).filter((status) => !elsewhere.includes(status)), [...seen].sort(), operationId);
-    assert.deepEqual(['500', '503'].filter((status) => status in responses), ['health', 'describeApi'].includes(operationId) ? [] : ['500', '503'], operationId);
+    assert.deepEqual(['500', '503'].filter((status) => status in responses), ['health', 'describeApi'].includes(operationId) ? [] : operationId === 'getPhoto' ? ['500'] : ['500', '503'], operationId);
   }
 });
 

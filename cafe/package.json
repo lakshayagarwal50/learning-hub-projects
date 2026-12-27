@@ -1,8 +1,8 @@
 {
   "name": "cafe",
-  "version": "5.0.0",
+  "version": "6.0.0",
   "private": true,
-  "description": "Café 4: Meera's café with a menu, accounts and roles, as an HTTP API. Express, Mongoose, Zod and TypeScript.",
+  "description": "Café 6: Meera's café with a menu, photos, accounts, roles and orders, as an HTTP API. Express, Mongoose, Zod and TypeScript.",
   "type": "module",
   "engines": {
     "node": ">=26"
@@ -18,10 +18,13 @@
   "dependencies": {
     "express": "^5.3.0",
     "mongoose": "^9.13.6",
+    "multer": "^2.5.0",
+    "sharp": "^0.35.6",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
+    "@types/multer": "^2.3.0",
     "@types/node": "^26.6.12",
     "typescript": "7.1.2"
   }

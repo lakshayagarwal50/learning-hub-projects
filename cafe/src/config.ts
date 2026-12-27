@@ -1,4 +1,5 @@
 // The settings from the environment, checked once, before anything starts.
+import path from 'node:path';
 import { z } from 'zod';
 
 // PORT= in the .env file gives an empty text. That counts as not set.
@@ -31,6 +32,7 @@ const settings = z.object({
   HOST: setting(z.string().default('127.0.0.1')), // only this computer. Not for the open internet before café 7
   MONGODB_URL: setting(z.string().default('mongodb://127.0.0.1:27017/cafe')),
   TIME_ZONE: setting(z.string().refine(isTimeZone, TIME_ZONE).default('Asia/Kolkata')), // of the café, and not of the server
+  PHOTOS_FOLDER: setting(z.string().default('photos').transform((folder) => path.resolve(import.meta.dirname, '..', folder))), // seen from the project, wherever it's started
   APP_URL: setting(z.string().refine(isAppUrl, APP_URL).default('http://localhost:3000')),
 });
 

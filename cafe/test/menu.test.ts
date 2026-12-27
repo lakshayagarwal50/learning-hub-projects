@@ -17,7 +17,7 @@ test('a dish has exactly the promised fields', async (t) => {
   const { send, dishes } = await startCafe(t);
   const samosa = {
     id: String(dishes[1]!._id), name: 'samosa', description: 'With potato', priceInPaise: 2500,
-    vegetarian: true, soldOut: false, category: { slug: 'snacks', name: 'Snacks' },
+    vegetarian: true, soldOut: false, category: { slug: 'snacks', name: 'Snacks' }, photo: null,
   };
   assert.match(samosa.id, /^[0-9a-f]{24}$/);
   assert.deepEqual((await send('/dishes')).body[2], samosa);

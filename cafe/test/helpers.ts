@@ -1,3 +1,7 @@
+// Things that more than one test needs.
+import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
@@ -21,6 +25,8 @@ import { createLater } from '../src/later.ts';
 import { menuModels } from '../src/menu/models.ts';
 import { createMenuStore, type MenuStore } from '../src/menu/store.ts';
 import { createOrders, type Orders } from '../src/orders/orders.ts';
+import { createPhotoFolder } from '../src/photos/folder.ts';
+import { createPhotos } from '../src/photos/photos.ts';
 import { createStaff, type Staff } from '../src/staff/staff.ts';
 
 // Tests never touch your real menu: each one gets a database of its own, and removes it afterwards.
@@ -70,8 +76,12 @@ const knownPeople = (): Accounts => ({ ...brokenAccounts(new Error('no accounts 
 // A real server on a free port, for one test.
 export async function serve(t: TestContext, { hours = brokenHours(new Error('no hours here')), orders = brokenOrders(new Error('no orders here')), menu = brokenMenu(new Error('no menu here')), accounts = knownPeople(), staff = brokenStaff(new Error('no staff here')), appUrl = 'http://localhost:3000' }: { hours?: Hours; orders?: Orders; menu?: MenuStore; accounts?: Accounts; staff?: Staff; appUrl?: string }) {
   const errors: unknown[] = [];
+  const logError = (err: unknown) => { errors.push(err); };
+  const folder = await mkdtemp(path.join(os.tmpdir(), 'cafe-photos-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const photos = createPhotos({ menu, folder: await createPhotoFolder(folder, logError) });
   const changes: string[] = []; // the log of who has changed what
-  const server = http.createServer(createApp({ menu, accounts, staff, hours, orders, appUrl, logError: (err) => errors.push(err), logChange: (line) => changes.push(line) }));
+  const server = http.createServer(createApp({ menu, accounts, staff, hours, orders, photos, appUrl, logError, logChange: (line) => changes.push(line) }));
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => {
@@ -79,7 +89,7 @@ export async function serve(t: TestContext, { hours = brokenHours(new Error('no 
     server.closeAllConnections();
   });
   const { port } = server.address() as AddressInfo;
-  return { send: sender(port), port, errors, changes };
+  return { send: sender(port), port, errors, changes, folder };
 }
 
 export async function startCafe(t: TestContext) {
@@ -121,6 +131,10 @@ export async function slowSender(port: number, path: string, method: string, bod
 }
 
 // The café with accounts. Mails end up in a list, and nobody is there yet.
+// Slow on purpose, so once is enough. The tests about passwords make their own
+let hash: Promise<string> | undefined;
+export const ashasHash = () => hash ??= hashPassword(ASHA.password);
+
 export async function startAccounts(t: TestContext, { appUrl = 'http://localhost:3000', sendMail = async () => {}, withMenu = false }: { appUrl?: string; sendMail?: (mail: Mail) => Promise<void>; withMenu?: boolean } = {}) {
   const { connection } = freshDatabase(t);
   const dishes = withMenu ? (await fill(connection)).dishes : [];
@@ -151,7 +165,7 @@ export async function startAccounts(t: TestContext, { appUrl = 'http://localhost
   const models = accountModels(connection);
   // Somebody with this role, logged in. With a cookie of our own choice, if a test needs to know it
   async function hire(role: Role, name: string = role, token = `${name}-token`) {
-    const user = await models.User.create({ name, email: `${name}@cafe.example`, passwordHash: await hashPassword(ASHA.password), role });
+    const user = await models.User.create({ name, email: `${name}@cafe.example`, passwordHash: await ashasHash(), role });
     await models.Session.create({ tokenHash: hashToken(token), user: user._id, version: 0, expiresAt: new Date(Date.now() + 60_000) });
     const person = browser(server.port);
     person.jar.cookie = `session=${token}`;
@@ -168,8 +182,8 @@ export function browser(port: number) {
   async function ask(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
     const res = await fetch(`http://127.0.0.1:${port}${path}`, {
       method,
-      headers: { ...(body !== undefined && { 'content-type': 'application/json' }), ...(jar.cookie && { cookie: jar.cookie }), ...headers },
-      body: body === undefined ? null : JSON.stringify(body),
+      headers: { ...(body !== undefined && !(body instanceof FormData) && { 'content-type': 'application/json' }), ...(jar.cookie && { cookie: jar.cookie }), ...headers },
+      body: body === undefined ? null : body instanceof FormData ? body : JSON.stringify(body),
     });
     const [set] = res.headers.getSetCookie();
     if (set) jar.cookie = /Expires=Thu, 01 Jan 1970/.test(set) ? '' : set.split(';')[0]!;
@@ -213,12 +227,17 @@ export const everyDay = (hours: { opens: string; closes: string } | null) =>
 // A menu in which everything goes wrong in the same way.
 export function brokenMenu(problem: unknown): MenuStore {
   const broken = async () => { throw problem; };
-  return { listDishes: broken, getDish: broken, createDish: broken, updateDish: broken, deleteDish: broken, listCategories: broken };
+  return { listDishes: broken, getDish: broken, createDish: broken, updateDish: broken, setPhoto: broken, deleteDish: broken, listCategories: broken };
 }
 
 // The real program, as a process of its own.
+// The tests start the program again and again. So Node may keep what it has compiled
+const NODE_COMPILE_CACHE = path.join(os.tmpdir(), 'cafe-compiled');
+
 export function start(t: TestContext, env: Record<string, string>, file = 'server.ts', args: string[] = []): ChildProcess & { stdout: NodeJS.ReadableStream; stderr: NodeJS.ReadableStream } {
-  const child = spawn(process.execPath, [path.join(import.meta.dirname, '../src', file), ...args], { env: { ...process.env, APP_URL: '', ...env } });
+  const PHOTOS_FOLDER = mkdtempSync(path.join(os.tmpdir(), 'cafe-photos-'));
+  t.after(() => rmSync(PHOTOS_FOLDER, { recursive: true, force: true }));
+  const child = spawn(process.execPath, [path.join(import.meta.dirname, '../src', file), ...args], { env: { ...process.env, NODE_COMPILE_CACHE, APP_URL: '', PHOTOS_FOLDER, ...env } });
   t.after(() => child.kill('SIGKILL'));
   return child;
 }

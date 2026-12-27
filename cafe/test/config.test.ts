@@ -2,17 +2,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { parseEnv } from 'node:util';
 import { readConfig } from '../src/config.ts';
 
+process.chdir(os.tmpdir()); // wherever the café is started from: its folders are its own
+
 test('defaults, also for settings that are there but empty', () => {
-  const defaults = { PORT: 3000, HOST: '127.0.0.1', APP_URL: 'http://localhost:3000', MONGODB_URL: 'mongodb://127.0.0.1:27017/cafe', TIME_ZONE: 'Asia/Kolkata' };
+  const defaults = { PORT: 3000, HOST: '127.0.0.1', APP_URL: 'http://localhost:3000', MONGODB_URL: 'mongodb://127.0.0.1:27017/cafe', TIME_ZONE: 'Asia/Kolkata', PHOTOS_FOLDER: path.resolve(import.meta.dirname, '../photos') };
   assert.deepEqual({ ...readConfig({}) }, defaults);
-  assert.deepEqual({ ...readConfig({ PORT: '', HOST: '', MONGODB_URL: '', APP_URL: '', TIME_ZONE: '' }) }, defaults);
+  assert.deepEqual({ ...readConfig({ PORT: '', HOST: '', MONGODB_URL: '', APP_URL: '', TIME_ZONE: '', PHOTOS_FOLDER: '' }) }, defaults);
 });
 
 test('good settings', () => {
-  const env = { PORT: '65535', HOST: '0.0.0.0', MONGODB_URL: 'mongodb://db/cafe', APP_URL: 'https://cafe.example', TIME_ZONE: 'Europe/Berlin' };
+  const env = { PORT: '65535', HOST: '0.0.0.0', MONGODB_URL: 'mongodb://db/cafe', APP_URL: 'https://cafe.example', TIME_ZONE: 'Europe/Berlin', PHOTOS_FOLDER: '/srv/photos' };
   assert.deepEqual({ ...readConfig({ ...env, HOME: '/x' }) }, { ...env, PORT: 65535 });
 });
 

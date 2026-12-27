@@ -14,8 +14,8 @@ const LIMITS = {
 // The server does answer, but only to say that it's shutting down, or isn't the leader of its group any more.
 const GOING_AWAY = [91, 189, 10107, 11600, 11602, 13435, 13436];
 
-export function connect(url: string): Promise<Connection> {
-  return mongoose.createConnection(url, LIMITS).asPromise(); // one for the whole program: it keeps a pool of connections
+export function connect(url: string, limits = LIMITS): Promise<Connection> { // the tests are less patient
+  return mongoose.createConnection(url, limits).asPromise(); // one for the whole program: it keeps a pool of connections
 }
 
 // What went wrong at the start. If the server's name can't be found, we don't repeat it: with a forgotten

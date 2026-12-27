@@ -39,12 +39,13 @@ const withBody = (name: string, texts: Record<number, string> = {}, success: obj
 const post = (operationId: string, summary: string, { responses, ...more }: ReturnType<typeof withBody>, success: object, extra: object = {}) =>
   ({ post: { summary, operationId, ...extra, ...more, responses: { ...success, ...responses } } });
 const id = { name: 'id', in: 'path', required: true, schema: { type: 'string' } };
+const binary = (type: string) => ({ [type]: { schema: { type: 'string', contentMediaType: type } } });
 const query = (filter: z.ZodType) => Object.entries(describe(filter).properties ?? {}).map(([name, schema]) => ({ name, in: 'query', schema }));
 const keyHeader = { name: 'Idempotency-Key', in: 'header', required: true, description: 'A new random text for each order. The same one again means: the same order', schema: describe(idempotencyKey) };
 
 export const apiDescription = {
   openapi: '3.1.1',
-  info: { title: "Meera's café", version: '5.0.0', description: 'The menu, accounts, who works here, and orders. Every error has a code. Any change can be refused with 403 foreign_site, if another website is behind it.' },
+  info: { title: "Meera's café", version: '6.0.0', description: 'The menu, photos, accounts, who works here, and orders. Every error has a code. Any change can be refused with 403 foreign_site, if another website is behind it.' },
   paths: {
     '/dishes': {
       get: {
@@ -75,6 +76,28 @@ export const apiDescription = {
       delete: {
         summary: 'Take a dish away (managers)', operationId: 'deleteDish', ...needsLogin,
         responses: { 204: { description: 'Gone' }, ...problems({ 400: 'invalid_url', 404: 'not_found', ...ROLE, ...OUR_SIDE }) },
+      },
+    },
+    '/dishes/{id}/photo': {
+      parameters: [id],
+      put: {
+        summary: 'Give a dish a photo, or a new one (managers)', operationId: 'putPhoto', ...needsLogin,
+        requestBody: { required: true, content: { 'multipart/form-data': { schema: { type: 'object', required: ['photo'], properties: { photo: { type: 'string', contentMediaType: 'application/octet-stream', description: 'JPEG, PNG or WebP, up to 10 MB' } } } } } },
+        responses: {
+          200: answer('The whole dish, with the address of its photo', ref('Dish')),
+          ...problems({ ...ROLE, 400: 'invalid_photo, invalid_url', 404: 'not_found', 413: BAD_BODY[413], 415: BAD_BODY[415], ...OUR_SIDE }),
+        },
+      },
+      delete: {
+        summary: 'Take the photo away (managers)', operationId: 'deletePhoto', ...needsLogin,
+        responses: { 204: { description: 'Gone' }, ...problems({ 400: 'invalid_url', 404: 'not_found', ...ROLE, ...OUR_SIDE }) },
+      },
+    },
+    '/photos/{name}': {
+      parameters: [{ name: 'name', in: 'path', required: true, schema: { type: 'string' } }],
+      get: {
+        summary: 'A photo. Its address is in the dish', operationId: 'getPhoto',
+        responses: { 200: { description: 'At most 800 pixels wide and high', content: binary('image/webp') }, ...problems({ 400: 'invalid_url', 404: 'not_found', 500: OUR_SIDE[500] }) },
       },
     },
     '/categories': {

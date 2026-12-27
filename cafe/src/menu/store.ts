@@ -12,7 +12,8 @@ export type MenuStore = {
   getDish(id: string): Promise<Dish | undefined>;
   createDish(input: NewDish): Promise<Saved>;
   updateDish(id: string, change: DishChange): Promise<Saved>;
-  deleteDish(id: string): Promise<boolean>; // false: there was no such dish
+  setPhoto(id: string, photo: string | null): Promise<{ dish: Dish; old: string | null } | undefined>; // old: the photo it had before
+  deleteDish(id: string): Promise<{ photo: string | null } | undefined>; // undefined: there was no such dish
   listCategories(): Promise<Category[]>;
 };
 
@@ -66,8 +67,18 @@ export async function createMenuStore(connection: Connection): Promise<MenuStore
       });
     },
 
+    async setPhoto(id, photo) {
+      if (!isValidObjectId(id)) return undefined;
+      // Saves the new name and gives back the old one, in one step. With two photos at the same moment, each one replaces exactly one other.
+      const before = await Dish.findByIdAndUpdate(id, { $set: { photo } }, { returnDocument: 'before', runValidators: true })
+        .populate<{ category: CategoryDoc | null }>('category').lean();
+      return before ? { dish: toDish({ ...before, photo }), old: before.photo ?? null } : undefined;
+    },
+
     async deleteDish(id) {
-      return isValidObjectId(id) && (await Dish.deleteOne({ _id: id })).deletedCount === 1;
+      if (!isValidObjectId(id)) return undefined;
+      const deleted = await Dish.findByIdAndDelete(id).lean();
+      return deleted ? { photo: deleted.photo ?? null } : undefined;
     },
 
     async listCategories() {
@@ -97,8 +108,8 @@ type FoundDish = Omit<DishDoc, 'category'> & { _id: unknown; category: CategoryD
 const positionOf = (dish: FoundDish) => dish.category?.position ?? Infinity; // without a category: at the end
 
 // Field by field, so that nothing gets out by accident.
-function toDish({ _id, name, description, priceInPaise, vegetarian, soldOut, category }: FoundDish): Dish {
-  return { id: String(_id), name, description, priceInPaise, vegetarian, soldOut, category: category && toCategory(category) };
+function toDish({ _id, name, description, priceInPaise, vegetarian, soldOut, category, photo }: FoundDish): Dish {
+  return { id: String(_id), name, description, priceInPaise, vegetarian, soldOut, category: category && toCategory(category), photo: photo ? `/photos/${photo}` : null };
 }
 
 function toCategory({ slug, name }: CategoryDoc): Category {

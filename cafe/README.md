@@ -9,6 +9,7 @@ The API of a small café, which grows step by step. Built with Express, Mongoose
 | Café 3 | accounts: signing up, logging in and out, a new password | `cafe-3` |
 | Café 4 | roles: customer, staff and manager. The menu key is gone | `cafe-4` |
 | Café 5 | ordering ahead, the life of an order, opening hours | `cafe-5` |
+| Café 6 | photos of the dishes | `cafe-6` |
 
 ## Start
 
@@ -82,6 +83,8 @@ curl localhost:3000/openapi.json
 docker exec cafe-mongo mongosh --quiet cafe --eval "db.dropDatabase()"
 ```
 
+The files in `photos/` stay. Without the database, nobody needs them any more, so you can delete them, too.
+
 ### Orders
 
 The café is closed until a manager has set the hours. As Meera (Monday off, just as an example):
@@ -98,6 +101,16 @@ curl -b jar.txt localhost:3000/orders -H 'Idempotency-Key: my-first-order' \
   --json '{ "items": [{ "dish": "<id>", "quantity": 2 }], "totalInPaise": 5000, "phone": "98765 43210" }'
 curl -b jar.txt -X PATCH localhost:3000/orders/<id> --json '{ "status": "cancelled" }'
 ```
+
+### Photos
+
+As Meera, with any photo from your computer, and the id of a dish from `GET /dishes`:
+
+```sh
+curl -b jar.txt -X PUT localhost:3000/dishes/<id>/photo -F photo=@samosa.jpg
+```
+
+The answer has the photo's address in it. Open it in the browser: `http://localhost:3000/photos/….webp`. The files are in the folder `photos/` (`PHOTOS_FOLDER` in `.env`), and not in the database. Don't forget them when you make a backup.
 
 ## Using Atlas instead of Docker
 
@@ -117,6 +130,7 @@ The code stays the same. Only the address in `.env` changes:
   `sample.ts` (Meera's menu)
 - `src/accounts/`: `routes.ts` (addresses), `accounts.ts` (what happens), `schemas.ts`, `models.ts`, `password.ts` (the slow hash), `token.ts` (for cookies and links), `cookie.ts`, `mails.ts`, `roles.ts` (who may do what), `guards.ts` (asks that at the door)
 - `src/staff/`: who works here. `routes.ts`, `staff.ts`, `schemas.ts`
+- `src/photos/`: `upload.ts` (reads the form), `picture.ts` (makes a clean, small photo), `folder.ts` (where the files are), `photos.ts` (file and dish together), `routes.ts`
 - `src/hours/`: when orders are taken
 - `src/orders/`: `status.ts` (the life of an order, in one table), `orders.ts` (what happens), `cursor.ts` (the bookmark between pages), `routes.ts`, `schemas.ts`, `models.ts`
-- `test/`: `orders.test.ts` (ordering), `accounts.test.ts` (accounts), `staff.test.ts` (roles), `menu.test.ts` (what visitors see), `changes.test.ts` (changing the menu), `openapi.test.ts` (is the description true?), `config.test.ts` (settings), `models.test.ts` (what the database lets in), `program.test.ts` (starting and stopping), `outage.test.ts` (no database)
+- `test/`: `photos.test.ts` (photos), `orders.test.ts` (ordering), `accounts.test.ts` (accounts), `staff.test.ts` (roles), `menu.test.ts` (what visitors see), `changes.test.ts` (changing the menu), `openapi.test.ts` (is the description true?), `config.test.ts` (settings), `models.test.ts` (what the database lets in), `program.test.ts` (starting and stopping), `outage.test.ts` (no database)

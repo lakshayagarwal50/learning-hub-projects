@@ -10,6 +10,8 @@ import { createHours } from './hours/hours.ts';
 import { createLater } from './later.ts';
 import { createMenuStore } from './menu/store.ts';
 import { createOrders } from './orders/orders.ts';
+import { createPhotoFolder } from './photos/folder.ts';
+import { createPhotos } from './photos/photos.ts';
 import { createStaff } from './staff/staff.ts';
 
 let config: Config;
@@ -46,7 +48,13 @@ const orders = await createOrders({ connection, hours, now }).catch((err: unknow
   process.exit(1);
 });
 
-const app = createApp({ menu, accounts, staff, hours, orders, appUrl });
+const folder = await createPhotoFolder(config.PHOTOS_FOLDER).catch((err: Error) => {
+  console.error(`Can't prepare the folder for the photos: ${err.message}`);
+  process.exit(1);
+});
+const photos = createPhotos({ menu, folder });
+
+const app = createApp({ menu, accounts, staff, hours, orders, photos, appUrl });
 let closing = false;
 
 const server = http.createServer((req, res) => {

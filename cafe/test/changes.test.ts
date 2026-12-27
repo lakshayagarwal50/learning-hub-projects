@@ -18,13 +18,13 @@ test('adding a dish: 201, the whole dish, and its address', async (t) => {
   const res = await send('/dishes', 'POST', idli);
   const { id, ...rest } = res.body;
   assert.equal(res.status, 201);
-  assert.deepEqual(rest, { ...idli, description: '', soldOut: false, category: { slug: 'snacks', name: 'Snacks' } });
+  assert.deepEqual(rest, { ...idli, description: '', soldOut: false, category: { slug: 'snacks', name: 'Snacks' }, photo: null });
   assert.equal(res.headers.get('location'), `/dishes/${id}`);
   assert.deepEqual((await send(`/dishes/${id}`)).body, res.body);
 
   const all = { ...idli, name: 'Vada', description: 'Crisp', soldOut: true, vegetarian: false, category: 'drinks' };
   const vada = (await send('/dishes', 'POST', all)).body;
-  assert.deepEqual(vada, { ...all, id: vada.id, category: { slug: 'drinks', name: 'Drinks' } });
+  assert.deepEqual(vada, { ...all, id: vada.id, category: { slug: 'drinks', name: 'Drinks' }, photo: null });
 });
 
 test('changing a dish: only what was sent', async (t) => {

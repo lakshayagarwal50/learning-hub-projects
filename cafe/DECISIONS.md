@@ -232,3 +232,35 @@ It only knows about this one program. With two servers, the unique indexes still
 All fixed, with a test each. 78 and 79 are the two limits that we've kept.
 
 **81. 568 deliberate faults, all noticed by the tests** (140 of them new). Four of the new ones got through at first, three because the tests sent two requests at once and hoped. Now they decide themselves what happens when.
+
+## Café 6
+
+**82. Photos are files in a folder, and the dish only has the name.** Rejected: the photo inside the document. Every look at the menu would carry megabytes out of the database, and a document can't have more than 16 MB.
+Not a storage service (S3) either, for now: it'd need an account, and costs money. `folder.ts` is the only file that would change.
+
+**83. Multer reads the form,** and keeps the file in memory. The format is old and full of traps, so we don't read it ourselves. In memory, because nothing should be saved before we know what it is. With 10 MB, and only for managers, that's fine. For videos, it wouldn't be.
+
+**84. Sharp makes a new picture out of every photo.** That solves four things at once: 4 MB from a phone become about 100 KB, the place where it was taken is gone, whatever was hidden behind the picture is gone, and every photo has the same format.
+We don't keep the original. If Meera wants larger photos one day, she has to send them again. Rejected: several sizes. The menu needs one.
+
+**85. The first bytes are checked before sharp gets to see the file.** Sharp can also open drawings (SVG) and many rare formats. What it never sees can't do any harm.
+
+**86. A random name for each file,** and never the one that was sent: no `../`, no two `IMG_1.jpg`, and the address changes with the photo. That's why it can be kept for a year (`immutable`).
+
+**87. First the file, then the dish, then delete the old file.** Files and database can't be changed in one step. In this order, the worst that can happen is a file that nobody needs.
+
+**88. `PUT`, and an address of its own.** The photo isn't a field in the JSON: base64 would make it a third larger, and the whole dish would have to wait for it. `PUT`, because sending it twice leads to the same result as sending it once: one photo.
+
+**89. The whole photo, or nothing.** At first, `res.sendFile` delivered the photos. It can do more than we need: parts of a file, and conditions. An odd `Range` header led to an error, and this error said "keep me for a year".
+Now we read the file first, and only then say how long it may be kept. For 100 KB, nobody needs parts.
+
+**90. Not only the pixels count, but also what each of them needs.** The review had a PNG with exactly 64 megapixels that needed 580 MB instead of 200. So we work out the memory beforehand, from what the file says at its beginning.
+We don't use the time limit of `sharp`: in the review, it was passed without anything happening. With 200 MB as the limit, no photo takes long.
+
+**91. Limits we know about.** The queue has no maximum, so a manager who sends fifty photos at once has to wait, and each one that's waiting needs up to 10 MB. If the program crashes in the middle, a file may be left over, and nobody tidies it up yet.
+A slightly damaged JPEG is refused, even if other programs still show it.
+
+**92. 285 deliberate faults, all noticed in the end:** 93 for this step, and 192 older ones in the files that have changed. At first, 13 new ones got through. Two of them showed that two of Multer's limits did nothing that the third didn't do already, so they're gone.
+
+**93. The tests don't wait for nothing.** One file with real waiting times took 19.6 of the 20.7 seconds. Now the limits can be passed in: the tests use one second instead of three, and small pictures instead of 64 megapixels. One test each makes sure that the real program has the real limits.
+Tests that start the program run side by side, and share what Node has compiled.

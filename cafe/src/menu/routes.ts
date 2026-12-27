@@ -5,6 +5,7 @@ import { may } from '../accounts/roles.ts';
 import { jsonBody } from '../body.ts';
 import { checkBody, wrongFields } from '../checks.ts';
 import { allowOnly, HttpError } from '../errors.ts';
+import type { Photos } from '../photos/photos.ts';
 import { checkDishFilter } from './filter.ts';
 import { dishChange, newDish, type Category, type Dish } from './schemas.ts';
 import type { MenuStore, Saved } from './store.ts';
@@ -13,7 +14,7 @@ const NO_CATEGORY = 'There is no such category. GET /categories lists them all';
 const WRONG = 'invalid_dish';
 const noDish = () => new HttpError(404, 'not_found', 'There is no dish with this id');
 
-export function menuRoutes(store: MenuStore, { mustBeAllowedTo, logged }: Guards): Router {
+export function menuRoutes(store: MenuStore, photos: Photos, { mustBeAllowedTo, logged }: Guards): Router {
   const router = express.Router({ caseSensitive: true, strict: true }); // a router doesn't inherit these from the app
   const managersOnly = mustBeAllowedTo('change the menu');
   const staffOnly = mustBeAllowedTo('mark sold out');
@@ -50,8 +51,10 @@ export function menuRoutes(store: MenuStore, { mustBeAllowedTo, logged }: Guards
     })
     .delete(managersOnly, async (req, res: Response<unknown, LoggedIn>) => {
       const id = String(req.params.id).toLowerCase(); // both ways of writing it lead to the dish, and one of them to the log
-      if (!await store.deleteDish(id)) throw noDish();
+      const deleted = await store.deleteDish(id);
+      if (!deleted) throw noDish();
       logged(res, `DELETE /dishes/${id}`);
+      await photos.forget(deleted.photo);
       res.status(204).end();
     })
     .all(allowOnly('GET, HEAD, PATCH, DELETE'));

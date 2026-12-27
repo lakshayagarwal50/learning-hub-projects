@@ -37,6 +37,7 @@ const dishSchema = new Schema({
   vegetarian: { type: Boolean, required: true }, // no default: a wrong guess would be worse than an error
   soldOut: { type: Boolean, required: true, default: false },
   category: { type: Schema.Types.ObjectId, ref: 'Category', required: true },
+  photo: { type: String, default: null }, // the name of a file in the folder with the photos
 }, { ...strictness, collation: ignoreCase });
 
 dishSchema.index({ name: 1 }, { unique: true }); // Mongoose passes the collation on to it

@@ -14,6 +14,7 @@ file with the decisions behind the code.
 | `cafe-3` | [Meera's café](./cafe), step 3: signing up with a mailed link, logging in and out, forgotten passwords | Authentication (BE.08) |
 | `cafe-4` | [Meera's café](./cafe), step 4: customer, staff and manager, instead of the key | Authorization (BE.09) |
 | `cafe-5` | [Meera's café](./cafe), step 5: ordering ahead, the life of an order, opening hours | Modelling in MongoDB (DB.12) |
+| `cafe-6` | [Meera's café](./cafe), step 6: photos of the dishes | Files & uploads (BE.07) |
 
 The to-do app is finished. The café is growing step by step, and a blog comes after it.
 
