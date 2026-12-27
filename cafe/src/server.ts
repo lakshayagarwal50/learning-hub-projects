@@ -2,20 +2,20 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createApp } from './app.ts';
-import { databaseUrl } from './config.ts';
+import { readConfig, type Config } from './config.ts';
 import { connect, explain } from './database.ts';
 import { createMenuStore } from './menu/store.ts';
 
-const portText = process.env.PORT || '3000';
-const port = Number(portText);
-const host = process.env.HOST || '127.0.0.1'; // only this computer, until the café has a login
-
-if (!/^\d+$/.test(portText) || port > 65535) { // digits only: Number(' ') would be 0
-  console.error(`PORT must be a number from 0 to 65535, not "${portText}"`);
+let config: Config;
+try {
+  config = readConfig(process.env);
+} catch (err) {
+  console.error((err as Error).message);
   process.exit(1); // nothing has started yet, so nothing can be cut off
 }
+const { PORT: port, HOST: host } = config;
 
-const connection = await connect(databaseUrl).catch((err: unknown) => {
+const connection = await connect(config.MONGODB_URL).catch((err: unknown) => {
   console.error(`Can't connect to the database: ${explain(err)}`);
   process.exit(1);
 });
@@ -24,7 +24,7 @@ const menu = await createMenuStore(connection).catch((err: unknown) => {
   process.exit(1);
 });
 
-const app = createApp({ menu });
+const app = createApp({ menu, menuKey: config.MENU_KEY });
 let closing = false;
 
 const server = http.createServer((req, res) => {
@@ -34,12 +34,13 @@ const server = http.createServer((req, res) => {
 });
 
 server.on('error', (err: NodeJS.ErrnoException) => {
-  console.error(err.code === 'EADDRINUSE' ? `Port ${port} is already in use` : err);
+  console.error(err.code === 'EADDRINUSE' ? `Port ${port} is already in use` : `Can't open the café: ${err.message}`);
   process.exitCode = 1;
   connection.close(); // or else the open connection would keep the program alive
 });
 
 server.listen(port, host, () => {
+  if (!config.MENU_KEY) console.log('No MENU_KEY is set: the menu is read-only');
   console.log(`Listening on http://${host}:${(server.address() as AddressInfo).port}`);
 });
 

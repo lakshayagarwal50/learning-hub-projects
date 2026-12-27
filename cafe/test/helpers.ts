@@ -43,17 +43,20 @@ export async function fill(connection: ReturnType<typeof freshDatabase>['connect
   return { Category, Dish, drinks, snacks, dishes };
 }
 
+export const KEY = 'only-for-the-tests-0123456789';
+
 // A real server on a free port, for one test.
-export async function serve(t: TestContext, menu: MenuStore) {
+export async function serve(t: TestContext, menu: MenuStore, menuKey = KEY) {
   const errors: unknown[] = [];
-  const server = http.createServer(createApp({ menu, logError: (err) => errors.push(err) }));
+  const server = http.createServer(createApp({ menu, menuKey, logError: (err) => errors.push(err) }));
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => {
     server.close();
     server.closeAllConnections();
   });
-  return { send: sender((server.address() as AddressInfo).port), errors };
+  const { port } = server.address() as AddressInfo;
+  return { send: sender(port), port, errors };
 }
 
 export async function startCafe(t: TestContext) {
@@ -63,22 +66,34 @@ export async function startCafe(t: TestContext) {
 }
 
 export function sender(port: number) {
-  return async (path: string, method = 'GET') => {
-    const res = await fetch(`http://127.0.0.1:${port}${path}`, { method });
+  return async (path: string, method = 'GET', body?: unknown, key: string | null = KEY) => {
+    const headers: Record<string, string> = {};
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (key !== null) headers.Authorization = `Bearer ${key}`;
+    const res = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers, body: body === undefined ? null : JSON.stringify(body) });
     const text = await res.text();
     // any: a test looks at whatever comes, and says itself what it should be
     return { status: res.status, headers: res.headers, text, body: (text ? JSON.parse(text) : undefined) as any };
   };
 }
 
+// A store in which everything goes wrong in the same way.
+export function brokenStore(problem: unknown): MenuStore {
+  const broken = async () => { throw problem; };
+  return { listDishes: broken, getDish: broken, createDish: broken, updateDish: broken, deleteDish: broken, listCategories: broken };
+}
+
 // The real program, as a process of its own.
 export function start(t: TestContext, env: Record<string, string>, file = 'server.ts'): ChildProcess & { stdout: NodeJS.ReadableStream; stderr: NodeJS.ReadableStream } {
-  const child = spawn(process.execPath, [path.join(import.meta.dirname, '../src', file)], { env: { ...process.env, ...env } });
+  const child = spawn(process.execPath, [path.join(import.meta.dirname, '../src', file)], { env: { ...process.env, MENU_KEY: '', ...env } });
   t.after(() => child.kill('SIGKILL'));
   return child;
 }
 
 export async function portOf(child: ReturnType<typeof start>): Promise<number> {
-  const [line] = await once(child.stdout, 'data');
-  return Number(String(line).match(/:(\d+)\s*$/)?.[1]);
+  for (;;) { // it may have something else to say first
+    const [lines] = await once(child.stdout, 'data');
+    const port = String(lines).match(/:(\d+)\s*$/)?.[1];
+    if (port) return Number(port);
+  }
 }

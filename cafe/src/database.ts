@@ -28,6 +28,11 @@ export function explain(err: unknown): string {
   return message;
 }
 
+// Does a unique index refuse it, because there's one already?
+export function isTaken(err: unknown): boolean {
+  return err instanceof MongoServerError && err.code === 11000;
+}
+
 // Is it the database that's missing, and not a bug of ours?
 export function isUnavailable(err: unknown): boolean {
   return err instanceof MongoServerSelectionError

@@ -1,22 +1,18 @@
 // The menu, kept in MongoDB. Knows nothing about HTTP.
 import { isValidObjectId, type Connection } from 'mongoose';
+import { isTaken } from '../database.ts';
 import { menuModels, type CategoryDoc, type DishDoc } from './models.ts';
+import type { Category, Dish, DishChange, DishFilter, NewDish } from './schemas.ts';
 
-export type Category = { slug: string; name: string };
-export type Dish = {
-  id: string;
-  name: string;
-  description: string;
-  priceInPaise: number;
-  vegetarian: boolean;
-  soldOut: boolean;
-  category: Category | null;
-};
-export type DishFilter = { vegetarian?: boolean; soldOut?: boolean; category?: string; search?: string };
+// Either the dish as it is now, or the reason why nothing was saved.
+export type Saved = { dish: Dish } | { problem: 'unknown_category' | 'name_taken' | 'not_found' };
 
 export type MenuStore = {
   listDishes(filter?: DishFilter): Promise<Dish[] | undefined>; // undefined: there's no such category
   getDish(id: string): Promise<Dish | undefined>;
+  createDish(input: NewDish): Promise<Saved>;
+  updateDish(id: string, change: DishChange): Promise<Saved>;
+  deleteDish(id: string): Promise<boolean>; // false: there was no such dish
   listCategories(): Promise<Category[]>;
 };
 
@@ -46,10 +42,48 @@ export async function createMenuStore(connection: Connection): Promise<MenuStore
       return found ? toDish(found) : undefined;
     },
 
+    async createDish({ category: slug, ...fields }) {
+      const category = await Category.findOne({ slug }).lean();
+      if (!category) return { problem: 'unknown_category' };
+      return unlessTaken(async () => {
+        const saved = await Dish.create({ ...fields, category: category._id });
+        return { dish: toDish({ ...saved.toObject(), category }) };
+      });
+    },
+
+    async updateDish(id, { category: slug, ...fields }) {
+      const category = slug === undefined ? undefined : await Category.findOne({ slug }).lean();
+      if (category === null) return { problem: 'unknown_category' };
+      if (!isValidObjectId(id)) return { problem: 'not_found' };
+      return unlessTaken(async () => {
+        // One single step in the database, and only the fields that were sent: a second change at the same moment isn't lost.
+        const saved = await Dish.findByIdAndUpdate(
+          id,
+          { $set: { ...fields, ...(category && { category: category._id }) } },
+          { returnDocument: 'after', runValidators: true }, // Mongoose doesn't check updates unless it's told to
+        ).populate<{ category: CategoryDoc | null }>('category').lean();
+        return saved ? { dish: toDish(saved) } : { problem: 'not_found' };
+      });
+    },
+
+    async deleteDish(id) {
+      return isValidObjectId(id) && (await Dish.deleteOne({ _id: id })).deletedCount === 1;
+    },
+
     async listCategories() {
       return (await Category.find().sort({ position: 1 }).lean()).map(toCategory);
     },
   };
+}
+
+// We don't look first whether the name is free: somebody could take it in between. The unique index decides.
+async function unlessTaken(save: () => Promise<Saved>): Promise<Saved> {
+  try {
+    return await save();
+  } catch (err) {
+    if (isTaken(err)) return { problem: 'name_taken' };
+    throw err;
+  }
 }
 
 // One word, in the name or in the description. RegExp.escape: a dot is a dot, and not "any character".

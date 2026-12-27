@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { text } from 'node:stream/consumers';
 import { cable } from './cable.ts';
-import { freshDatabase, onAtlas, portOf, sender, start } from './helpers.ts';
+import { fill, freshDatabase, KEY, onAtlas, portOf, sender, start } from './helpers.ts';
 
 async function ended(child: ReturnType<typeof start>) {
   const [out, err, [code]] = await Promise.all([text(child.stdout), text(child.stderr), once(child, 'exit')]);
@@ -31,6 +31,31 @@ test('seed fills an empty database, once, and the menu survives a restart', asyn
   await once(cafe, 'exit');
   const again = sender(await portOf(start(t, { PORT: '0', MONGODB_URL })));
   assert.deepEqual((await again('/dishes')).body, menu);
+});
+
+test('wrong settings: all named at once, before anything starts, and the key is not shown', async (t) => {
+  const { out, err, code } = await ended(start(t, { PORT: 'abc', MENU_KEY: 'too-short', MONGODB_URL: 'mongodb://127.0.0.1:1/cafe' }));
+  assert.equal(code, 1);
+  assert.match(err, /^PORT must be .+\nMENU_KEY must have .+\n$/);
+  assert.doesNotMatch(err, /too-short/);
+  assert.equal(out, '');
+});
+
+test('the key comes from the environment. Without it, the menu is read-only, and the program says so', async (t) => {
+  const { connection, url: MONGODB_URL } = freshDatabase(t);
+  const { dishes } = await fill(connection);
+  const change = [`/dishes/${dishes[0]!._id}`, 'PATCH', { priceInPaise: 1600 }] as const;
+  const open = start(t, { PORT: '0', MONGODB_URL, MENU_KEY: KEY });
+  const [closed, opened] = await Promise.all([start(t, { PORT: '0', MONGODB_URL }), open].map(async (child) => {
+    let said = '';
+    child.stdout.on('data', (chunk) => { said += chunk; });
+    while (!/:\d+\s*$/.test(said)) await once(child.stdout, 'data');
+    return { said, answer: await sender(Number(said.match(/:(\d+)\s*$/)![1]))(...change) };
+  }));
+  assert.match(closed!.said, /read-only/);
+  assert.deepEqual([closed!.answer.status, closed!.answer.body.error.code], [403, 'read_only']);
+  assert.doesNotMatch(opened!.said, /read-only|only-for-the-tests/);
+  assert.deepEqual([opened!.answer.status, opened!.answer.body.priceInPaise], [200, 1600]);
 });
 
 test('no database at the start: ends with 1, and does not show the password', async (t) => {

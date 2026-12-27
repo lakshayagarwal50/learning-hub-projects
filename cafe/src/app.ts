@@ -1,10 +1,14 @@
 // Puts everything together. Each part of the café brings its own routes.
 import express, { type Express } from 'express';
 import { allowOnly, errorHandler, notFound, type LogError } from './errors.ts';
+import { requireKey } from './key.ts';
 import { menuRoutes } from './menu/routes.ts';
 import type { MenuStore } from './menu/store.ts';
+import { apiDescription } from './openapi.ts';
 
-export function createApp({ menu, logError = console.error }: { menu: MenuStore; logError?: LogError }): Express {
+export type AppParts = { menu: MenuStore; menuKey?: string | undefined; logError?: LogError };
+
+export function createApp({ menu, menuKey, logError = console.error }: AppParts): Express {
   const app = express();
   app.disable('x-powered-by');
   app.enable('case sensitive routing'); // /HEALTH is not /health
@@ -14,7 +18,11 @@ export function createApp({ menu, logError = console.error }: { menu: MenuStore;
     .get((req, res) => { res.json({ status: 'ok' }); })
     .all(allowOnly('GET, HEAD'));
 
-  app.use(menuRoutes(menu));
+  app.route('/openapi.json')
+    .get((req, res) => { res.json(apiDescription); })
+    .all(allowOnly('GET, HEAD'));
+
+  app.use(menuRoutes(menu, requireKey(menuKey)));
 
   app.use(notFound);
   app.use(errorHandler(logError)); // last, so that it catches everything from above

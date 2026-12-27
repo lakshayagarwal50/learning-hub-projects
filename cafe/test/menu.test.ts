@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMenuStore } from '../src/menu/store.ts';
-import { freshDatabase, serve, startCafe } from './helpers.ts';
+import { brokenStore, freshDatabase, serve, startCafe } from './helpers.ts';
 
 const names = (res: { body: { name: string }[] }) => res.body.map((dish) => dish.name);
 
@@ -115,6 +115,15 @@ test('filters that are wrong', async (t) => {
     assert.deepEqual(Object.keys(res.body.error), ['code', 'message']);
   }
   assert.deepEqual(errors, []); // the visitor's mistakes, not our bugs
+
+  const messages = { // what helps the visitor to put it right
+    'vegetarain=true': 'Unknown filter "vegetarain". Allowed: vegetarian, soldOut, category, search',
+    'constructor=1': 'Unknown filter "constructor". Allowed: vegetarian, soldOut, category, search',
+    'vegetarian=true&vegetarian=false': '"vegetarian" may only be there once',
+    'vegetarian=yes': '"vegetarian" must be true or false',
+    'search=%20': '"search" must not be empty',
+  };
+  for (const [query, message] of Object.entries(messages)) assert.equal((await send(`/dishes?${query}`)).body.error.message, message);
 });
 
 test('a dish whose category is gone: still there, at the end', async (t) => {
@@ -140,12 +149,16 @@ test('what does not exist: 404', async (t) => {
 
 test('wrong methods, HEAD, and an address that cannot be read', async (t) => {
   const { send, dishes, errors } = await startCafe(t);
-  for (const path of ['/health', '/dishes', '/categories', `/dishes/${dishes[0]!._id}`]) {
-    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
+  const allowed = {
+    '/health': 'GET, HEAD', '/openapi.json': 'GET, HEAD', '/categories': 'GET, HEAD',
+    '/dishes': 'GET, HEAD, POST', [`/dishes/${dishes[0]!._id}`]: 'GET, HEAD, PATCH, DELETE',
+  };
+  for (const [path, allow] of Object.entries(allowed)) {
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].filter((method) => !allow.includes(method))) {
       const res = await send(path, method);
       assert.equal(res.status, 405, `${method} ${path}`);
       assert.equal(res.body.error.code, 'method_not_allowed');
-      assert.equal(res.headers.get('allow'), 'GET, HEAD');
+      assert.equal(res.headers.get('allow'), allow);
     }
     const head = await send(path, 'HEAD');
     assert.deepEqual([head.status, head.text], [200, '']);
@@ -168,13 +181,14 @@ test('health, JSON everywhere, and no word about the framework', async (t) => {
 test('a bug of ours: 500, details only in the log', async (t) => {
   const lookalikes = [new Error('secret'), Object.assign(new Error('secret'), { status: 418 }), new URIError('secret')];
   for (const bug of lookalikes) {
-    const broken = async () => { throw bug; };
-    const { send, errors } = await serve(t, { listDishes: broken, getDish: broken, listCategories: broken });
-    for (const path of ['/dishes', '/dishes/1', '/categories']) {
-      const res = await send(path);
+    const { send, errors } = await serve(t, brokenStore(bug));
+    const tea = { name: 'tea', priceInPaise: 1, vegetarian: true, category: 'drinks' };
+    const requests = [['/dishes'], ['/dishes/1'], ['/categories'], ['/dishes', 'POST', tea], ['/dishes/1', 'PATCH', tea], ['/dishes/1', 'DELETE']] as const;
+    for (const [path, method, body] of requests) {
+      const res = await send(path, method, body);
       assert.deepEqual([res.status, res.body.error.code], [500, 'internal_error']);
       assert.doesNotMatch(res.text, /secret/);
     }
-    assert.deepEqual(errors, [bug, bug, bug]);
+    assert.deepEqual(errors, requests.map(() => bug));
   }
 });

@@ -8,13 +8,15 @@ export class HttpError extends Error {
   status: number;
   code: string;
   headers: Record<string, string>;
+  fields: Record<string, string> | undefined; // what's wrong with each field, if that's what it's about
 
-  constructor(status: number, code: string, message: string, headers: Record<string, string> = {}) {
+  constructor(status: number, code: string, message: string, more: { headers?: Record<string, string>; fields?: Record<string, string> } = {}) {
     super(message);
     this.name = 'HttpError';
     this.status = status;
     this.code = code;
-    this.headers = headers;
+    this.headers = more.headers ?? {};
+    this.fields = more.fields;
   }
 }
 
@@ -26,16 +28,16 @@ export const notFound: RequestHandler = () => {
 // The address exists, but not with this method. Express alone would say 404.
 export function allowOnly(methods: string): RequestHandler {
   return () => {
-    throw new HttpError(405, 'method_not_allowed', `Allowed here: ${methods}`, { Allow: methods });
+    throw new HttpError(405, 'method_not_allowed', `Allowed here: ${methods}`, { headers: { Allow: methods } });
   };
 }
 
 // The last stop for every error. Express recognises it by its four parameters, so next has to stay.
 export function errorHandler(logError: LogError): ErrorRequestHandler {
   return (err: unknown, req, res, next) => {
-    const { status, code, message, headers } = toAnswer(err);
+    const { status, code, message, headers, fields } = toAnswer(err);
     if (status >= 500) logError(err);
-    res.status(status).set(headers).json({ error: { code, message } });
+    res.status(status).set(headers).json({ error: { code, message, fields } }); // JSON leaves out what's undefined
   };
 }
 

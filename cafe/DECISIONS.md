@@ -63,3 +63,49 @@ position, emojis were counted twice, a database that was just shutting down gave
 
 **19. Left as it is: Mongoose converts.** `vegetarian: 'no'` is saved as `false`, and `priceInPaise: '1e3'` as `1000`. As long as only the seed writes, it does no harm. In
 café 2, strangers send dishes, and then the check at the border has to be stricter than the schema. The same goes for updates: Mongoose doesn't validate those by default.
+
+## Café 2
+
+**20. Zod checks at the border.** Mongoose converts what it gets (decision 19), and it only sees what has already got in. Zod says no to `"no"`, `"4000"` and unknown fields, and names all
+mistakes at once. The checks, the TypeScript types and `/openapi.json` are made from the same schemas, in `menu/schemas.ts`. Rejected: checking by hand, as in the to-do app. With one
+field that works well, but with six and a description of the API, everything would be written down three times.
+
+**21. The Mongoose schemas stay as they are.** They're the second lock: `npm run seed`, and later other programs, don't come in through the front door. The price: the limits are there twice.
+The tests check both.
+
+**22. A change has no defaults.** `newDish.partial()` looks like the obvious way to describe a change. But in Zod, the defaults still apply: a new price for a sold-out dish would quietly put
+it back on sale. So the fields are written without defaults, and only `newDish` adds them.
+
+**23. One secret key for changes, until there are logins.** Rejected: leaving it open, even for a while (decision 3). The key is sent as `Authorization: Bearer`, so a foreign website can't make
+Meera's browser send it along, as it could with a cookie. No key set means read-only, never "open for everybody". It's compared through hashes with `timingSafeEqual`, so the time doesn't give
+away how much of it is right. Over the internet, it needs HTTPS.
+
+**24. The key comes before everything else.** Before the body is read, and before the dish is looked up. So a stranger learns nothing, and can't make us work either.
+
+**25. 400 for a wrong field, and not 422.** Both are common. One status for "your request is wrong" is simpler, and the code says the rest: `invalid_dish`, with `fields`.
+
+**26. `PATCH`, and no `PUT`.** Meera changes a price, and not a whole dish. A `PUT` would have to bring every field along, and one that's been forgotten would be reset.
+
+**27. Saved in a single step.** `findByIdAndUpdate` with `$set`, and only the fields that were sent. Rejected: load, change, `save()`. That also works with Mongoose, but asks twice. And whether the
+name is free is decided by the unique index, not by looking first (decision 11).
+
+**28. The last one wins.** If two people change the same field of the same dish, the second change counts. Rejected for now: `If-Match` with a version. One manager doesn't need it.
+
+**29. No `Idempotency-Key` for dishes.** The name is unique, so a second try gets a 409 and does no harm. Orders will need one.
+
+**30. The settings are checked, too.** `config.ts` reads them once, with Zod, and names everything that's wrong. The messages never repeat a value, because it may be a secret.
+
+**31. OpenAPI 3.1, made from the schemas.** The fields and limits can't drift away from the checks. The addresses and statuses are still written by hand, so tests provoke every one of them on the real server, and compare. Rejected:
+a package that builds it all. It would be the biggest dependency in the project, for about 100 lines. The answers are described as open: a new field doesn't break the promise.
+
+**32. The filters use Zod, too,** so they're in `/openapi.json` with their limits. What visitors see is the same as in café 1. `filter.ts` has become `checks.ts`.
+
+**33. The tests were tested again.** 225 small faults, one at a time. Ten went unnoticed at first. Most of them only changed a message, or were caught by the second lock (decision 21), so
+the tests now also ask the first lock on its own. One was in a comment. In the end, all of them are noticed.
+
+**34. A second independent review.** About 400 odd requests, and no 500. But one of them did harm: a `Café` in an old encoding (Latin-1) was accepted, and saved as `Caf�`. Express reads such bytes
+without complaining, and we had only looked at what the header says. Now the bytes themselves are checked. Also fixed: no body at all got a misleading 415, wrong statuses in `/openapi.json`
+went unnoticed, and the test for "the key comes first" would have passed with the key second.
+
+**35. Left as it is.** `npm run seed` also refuses to run if `PORT` is wrong, although it doesn't need it: one file, one check. Characters that change the direction of writing are allowed in names,
+because Arabic and Hebrew need them.

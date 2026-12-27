@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { connect, explain } from '../src/database.ts';
 import { createMenuStore } from '../src/menu/store.ts';
 import { cable } from './cable.ts';
-import { freshDatabase, onAtlas, serve } from './helpers.ts';
+import { brokenStore, freshDatabase, onAtlas, serve } from './helpers.ts';
 
 for (const trouble of ['cut', 'frozen'] as const) {
   test(`the database is ${trouble}: 503, the program stays up, and recovers`, { skip: onAtlas && 'needs a direct line to MongoDB' }, async (t) => {
@@ -17,15 +17,18 @@ for (const trouble of ['cut', 'frozen'] as const) {
 
     line.set(trouble);
     const asked = Date.now();
-    const paths = ['/dishes', '/dishes?category=snacks', '/dishes?search=tea', `/dishes/${'0'.repeat(24)}`, '/categories'];
-    const answers = await Promise.all(paths.map((path) => send(path)));
+    const id = '0'.repeat(24);
+    const tea = { name: 'tea', priceInPaise: 1, vegetarian: true, category: 'drinks' };
+    const requests = [['/dishes'], ['/dishes?category=snacks'], ['/dishes?search=tea'], [`/dishes/${id}`], ['/categories'],
+      ['/dishes', 'POST', tea], [`/dishes/${id}`, 'PATCH', { priceInPaise: 2 }], [`/dishes/${id}`, 'DELETE']] as const;
+    const answers = await Promise.all(requests.map(([path, method, body]) => send(path, method, body)));
     assert.ok(Date.now() - asked < 10_000, `took ${Date.now() - asked} ms`);
     for (const res of answers) {
       assert.equal(res.status, 503);
       assert.equal(res.body.error.code, 'database_unavailable');
       assert.doesNotMatch(res.text, /127\.0\.0\.1|mongo/i); // no details for visitors
     }
-    assert.equal(errors.length, paths.length); // but we want to know
+    assert.equal(errors.length, requests.length); // but we want to know
     assert.equal((await send('/health')).status, 200);
     if (trouble === 'cut') assert.equal((await send('/dishes')).status, 503); // later, it fails in a different way
 
@@ -37,11 +40,14 @@ for (const trouble of ['cut', 'frozen'] as const) {
 
 test('a database that is shutting down or changing its leader: 503. Any other complaint is a bug: 500', async (t) => {
   for (const [code, status] of [[91, 503], [189, 503], [10107, 503], [11600, 503], [11602, 503], [13435, 503], [13436, 503], [2, 500]] as const) {
-    const complaint = async () => { throw new mongoose.mongo.MongoServerError({ message: 'x', code }); };
-    const { send, errors } = await serve(t, { listDishes: complaint, getDish: complaint, listCategories: complaint });
+    const { send, errors } = await serve(t, brokenStore(new mongoose.mongo.MongoServerError({ message: 'x', code })));
     assert.equal((await send('/dishes')).status, status, String(code));
-    assert.equal(errors.length, 1);
+    const tea = { name: 'tea', priceInPaise: 1, vegetarian: true, category: 'drinks' };
+    assert.equal((await send('/dishes', 'POST', tea)).status, status, String(code));
+    assert.equal(errors.length, 2);
   }
+  const cut = await serve(t, brokenStore(new mongoose.mongo.MongoNetworkError('cut in the middle of an answer')));
+  assert.equal((await cut.send('/dishes')).status, 503);
 });
 
 test('a piece of the password that is taken for a server name is not repeated', () => {

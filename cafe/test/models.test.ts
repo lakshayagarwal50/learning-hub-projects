@@ -57,6 +57,25 @@ test('the same name twice, at the same moment: only one gets in', async (t) => {
   for (const result of results) if (result.status === 'rejected') assert.equal(result.reason.code, 11000);
 });
 
+test('the store refuses a wrong change, even if nobody has checked it before', async (t) => {
+  const { connection } = freshDatabase(t);
+  const { dishes } = await fill(connection);
+  const store = await createMenuStore(connection);
+  const id = String(dishes[0]!._id);
+  for (const change of [{ priceInPaise: -5 }, { name: '' }, { description: 'x'.repeat(301) }]) {
+    await assert.rejects(store.updateDish(id, change), { name: 'ValidationError' }, JSON.stringify(change));
+  }
+});
+
+test('only a name that is taken counts as taken. Any other refusal by the database is an error', async (t) => {
+  const { connection } = freshDatabase(t);
+  const { dishes } = await fill(connection);
+  const store = await createMenuStore(connection);
+  await connection.db!.command({ collMod: 'dishes', validator: { never: { $exists: true } } }); // now MongoDB itself refuses everything
+  await assert.rejects(store.createDish({ name: 'idli', description: '', priceInPaise: 1, vegetarian: true, soldOut: false, category: 'snacks' }), { code: 121 });
+  await assert.rejects(store.updateDish(String(dishes[0]!._id), { priceInPaise: 2 }), { code: 121 });
+});
+
 test('a typing mistake in our own search is an error', async (t) => {
   const { Dish, Category } = await fill(freshDatabase(t).connection);
   await assert.rejects(async () => { await Dish.find({ vegetarain: true } as object); }, /strictQuery/);

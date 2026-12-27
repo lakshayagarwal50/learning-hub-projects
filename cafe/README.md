@@ -1,10 +1,11 @@
 # Meera's café
 
-The API of a small café, which grows step by step. Built with Express, Mongoose (MongoDB) and TypeScript.
+The API of a small café, which grows step by step. Built with Express, Mongoose (MongoDB), Zod and TypeScript.
 
 | Step | What it is | Git tag |
 |---|---|---|
 | Café 1 | the menu: list, search, filter | `cafe-1` |
+| Café 2 | changing the menu: every input is checked, and the API describes itself | `cafe-2` |
 
 ## Start
 
@@ -33,6 +34,25 @@ curl "localhost:3000/dishes?search=paneer%20roll"
 curl localhost:3000/categories
 ```
 
+### Changing the menu
+
+Changes need a key. Without one, the menu is read-only. Make your own, and put it into `.env` as `MENU_KEY`:
+
+```sh
+node -p "crypto.randomBytes(32).toString('hex')"
+```
+
+Then start the server again. In the examples, replace `<key>` with yours, and `<id>` with the id of a dish:
+
+```sh
+curl localhost:3000/dishes -H "Authorization: Bearer <key>" --json '{ "name": "Idli", "priceInPaise": 4000, "vegetarian": true, "category": "snacks" }'
+curl -X PATCH localhost:3000/dishes/<id> -H "Authorization: Bearer <key>" --json '{ "soldOut": true }'
+curl -X DELETE localhost:3000/dishes/<id> -H "Authorization: Bearer <key>"
+curl localhost:3000/openapi.json
+```
+
+### Starting again
+
 `npm run seed` only fills an empty database. To start again from nothing, delete the café's database first. **The whole menu is gone then.**
 (`cafe-mongo` is the container's name. If you use the one from the to-do app, it's `todo-mongo`.)
 
@@ -53,8 +73,8 @@ The code stays the same. Only the address in `.env` changes:
 
 - `RULES.md`: what it must do, including the awkward cases
 - `DECISIONS.md`: what was chosen, what was rejected, and why
-- `src/`: `server.ts` starts and stops, `app.ts` puts the parts together, `database.ts` connects, `config.ts` knows the address, `errors.ts` turns errors into answers,
-  `seed.ts` fills an empty database
-- `src/menu/`: `routes.ts` (addresses), `filter.ts` (checks what's asked for), `store.ts` (asks the database), `models.ts` (what a dish is),
+- `src/`: `server.ts` starts and stops, `app.ts` puts the parts together, `database.ts` connects, `config.ts` checks the settings, `key.ts` lets
+  only Meera change things, `body.ts` reads JSON, `errors.ts` turns errors into answers, `openapi.ts` describes the API, `seed.ts` fills an empty database
+- `src/menu/`: `routes.ts` (addresses), `schemas.ts` (what may come in, and what goes out), `checks.ts` (says what's wrong), `store.ts` (asks the database), `models.ts` (what a dish is in the database),
   `sample.ts` (Meera's menu)
-- `test/`: `menu.test.ts` (what visitors see), `models.test.ts` (what the database lets in), `program.test.ts` (starting and stopping), `outage.test.ts` (no database)
+- `test/`: `menu.test.ts` (what visitors see), `changes.test.ts` (changing the menu), `openapi.test.ts` (is the description true?), `config.test.ts` (settings), `models.test.ts` (what the database lets in), `program.test.ts` (starting and stopping), `outage.test.ts` (no database)
