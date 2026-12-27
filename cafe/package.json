@@ -1,8 +1,8 @@
 {
   "name": "cafe",
-  "version": "3.0.0",
+  "version": "4.0.0",
   "private": true,
-  "description": "Café 3: Meera's café with a menu and accounts, as an HTTP API. Express, Mongoose, Zod and TypeScript.",
+  "description": "Café 4: Meera's café with a menu, accounts and roles, as an HTTP API. Express, Mongoose, Zod and TypeScript.",
   "type": "module",
   "engines": {
     "node": ">=26"
@@ -11,6 +11,7 @@
     "start": "node --env-file-if-exists=.env src/server.ts",
     "dev": "node --watch --env-file-if-exists=.env src/server.ts",
     "seed": "node --env-file-if-exists=.env src/seed.ts",
+    "make-manager": "node --env-file-if-exists=.env src/make-manager.ts",
     "check": "tsc --noEmit",
     "test": "tsc --noEmit && node --test --test-timeout=20000 \"test/*.test.ts\""
   },

@@ -1,8 +1,9 @@
 // What goes in and what comes out, for accounts.
 import { z } from 'zod';
 import { must, text } from '../fields.ts';
+import { ROLES } from './roles.ts';
 
-const email = z.string(must('must be text')).trim().toLowerCase()
+export const email = z.string(must('must be text')).trim().toLowerCase()
   .max(254, 'must have at most 254 characters')
   .meta({ format: 'email' }) // for /openapi.json
   .pipe(z.email('must be an email address'));
@@ -30,7 +31,7 @@ export const reset = z.strictObject({ token, password: newPassword });
 export const login = z.strictObject({ email, password });
 export const passwordChange = z.strictObject({ current: password, password: newPassword });
 
-export const user = z.object({ id: z.string(), name: z.string(), email: z.string() });
+export const user = z.object({ id: z.string(), name: z.string(), email: z.string(), role: z.enum(ROLES) });
 
 export type NewAccount = z.infer<typeof newAccount>;
 export type Login = z.infer<typeof login>;

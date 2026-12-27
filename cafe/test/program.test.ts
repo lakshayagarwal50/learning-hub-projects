@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { text } from 'node:stream/consumers';
 import { cable } from './cable.ts';
-import { ASHA, browser, fill, freshDatabase, KEY, onAtlas, portOf, sender, start } from './helpers.ts';
+import { accountModels } from '../src/accounts/models.ts';
+import { hashPassword } from '../src/accounts/password.ts';
+import { ASHA, browser, fill, freshDatabase, onAtlas, portOf, sender, start } from './helpers.ts';
 
 async function ended(child: ReturnType<typeof start>) {
   const [out, err, [code]] = await Promise.all([text(child.stdout), text(child.stderr), once(child, 'exit')]);
@@ -33,29 +35,46 @@ test('seed fills an empty database, once, and the menu survives a restart', asyn
   assert.deepEqual((await again('/dishes')).body, menu);
 });
 
-test('wrong settings: all named at once, before anything starts, and the key is not shown', async (t) => {
-  const { out, err, code } = await ended(start(t, { PORT: 'abc', MENU_KEY: 'too-short', APP_URL: 'http://cafe.example', MONGODB_URL: 'mongodb://127.0.0.1:1/cafe' }));
+test('wrong settings: all named at once, before anything starts', async (t) => {
+  const { out, err, code } = await ended(start(t, { PORT: 'abc', APP_URL: 'http://cafe.example', MONGODB_URL: 'mongodb://127.0.0.1:1/cafe' }));
   assert.equal(code, 1);
-  assert.match(err, /^PORT must be .+\nAPP_URL must be .+\nMENU_KEY must have .+\n$/);
-  assert.doesNotMatch(err, /too-short/);
+  assert.match(err, /^PORT must be .+\nAPP_URL must be .+\n$/);
   assert.equal(out, '');
 });
 
-test('the key comes from the environment. Without it, the menu is read-only, and the program says so', async (t) => {
+test('the first manager is made on the command line, and the program writes down what they change', async (t) => {
   const { connection, url: MONGODB_URL } = freshDatabase(t);
   const { dishes } = await fill(connection);
-  const change = [`/dishes/${dishes[0]!._id}`, 'PATCH', { priceInPaise: 1600 }] as const;
-  const open = start(t, { PORT: '0', MONGODB_URL, MENU_KEY: KEY });
-  const [closed, opened] = await Promise.all([start(t, { PORT: '0', MONGODB_URL }), open].map(async (child) => {
-    let said = '';
-    child.stdout.on('data', (chunk) => { said += chunk; });
-    while (!/:\d+\s*$/.test(said)) await once(child.stdout, 'data');
-    return { said, answer: await sender(Number(said.match(/:(\d+)\s*$/)![1]))(...change) };
-  }));
-  assert.match(closed!.said, /read-only/);
-  assert.deepEqual([closed!.answer.status, closed!.answer.body.error.code], [403, 'read_only']);
-  assert.doesNotMatch(opened!.said, /read-only|only-for-the-tests/);
-  assert.deepEqual([opened!.answer.status, opened!.answer.body.priceInPaise], [200, 1600]);
+  const { User } = accountModels(connection);
+  await User.create({ name: 'Meera', email: 'meera@cafe.example', passwordHash: await hashPassword(ASHA.password) });
+  const child = start(t, { PORT: '0', MONGODB_URL });
+  let said = '';
+  child.stdout.on('data', (chunk) => { said += chunk; });
+  const meera = browser(await portOf(child));
+  const path = `/dishes/${dishes[0]!._id}`;
+  await meera.logIn('meera@cafe.example');
+  assert.equal((await meera.patch(path, { priceInPaise: 1600 })).status, 403);
+
+  const make = (...who: string[]) => ended(start(t, { MONGODB_URL }, 'make-manager.ts', who));
+  for (const [who, problem] of [[[], /say who/], [['meera'], /say who/], [['nobody@cafe.example'], /no account/]] as const) {
+    const { out, err, code } = await make(...who);
+    assert.deepEqual([out, code], ['', 1]);
+    assert.match(err, problem);
+  }
+  assert.deepEqual(await make(' Meera@CAFE.example'), { out: 'Done. Please log in again\n', err: '', code: 0 });
+  const old = await User.findOne({ email: 'meera@cafe.example' }).lean();
+  assert.deepEqual(await make('MEERA@cafe.example'), { out: 'Already a manager. Nothing has changed\n', err: '', code: 0 });
+  assert.deepEqual(await User.findOne({ email: 'meera@cafe.example' }).lean(), old);
+
+  assert.equal((await meera.get('/me')).status, 401); // the old cookie doesn't become a manager's cookie
+  const { id } = (await meera.logIn('meera@cafe.example')).body;
+  assert.equal((await meera.patch(path, { priceInPaise: 1600 })).body.priceInPaise, 1600);
+  while (!said.includes('PATCH')) await once(child.stdout, 'data');
+  assert.match(said, new RegExp(`^manager ${id}: PATCH ${path}$`, 'm'));
+
+  await User.create({ name: 'Ravi', email: 'ravi@cafe.example', passwordHash: 'x' });
+  assert.equal((await meera.post('/staff', { email: 'ravi@cafe.example', role: 'staff' })).status, 201);
+  while (!/Mail to ravi@cafe\.example[^]*http:\/\/localhost:3000\/login/.test(said)) await once(child.stdout, 'data');
 });
 
 test('no database at the start: ends with 1, and does not show the password', async (t) => {
@@ -64,10 +83,10 @@ test('no database at the start: ends with 1, and does not show the password', as
     'postgres://cook:s3cret@127.0.0.1/cafe', //  the wrong kind of address
     'mongodb://cook:a@s3cret/b@127.0.0.1/cafe', // an @ in the password: the rest is taken for the server's name
   ];
-  await Promise.all(addresses.flatMap((MONGODB_URL) => ['server.ts', 'seed.ts'].map(async (file) => {
-    const { out, err, code } = await ended(start(t, { PORT: '0', MONGODB_URL }, file));
+  await Promise.all(addresses.flatMap((MONGODB_URL) => ['server.ts', 'seed.ts', 'make-manager.ts'].map(async (file) => {
+    const { out, err, code } = await ended(start(t, { PORT: '0', MONGODB_URL }, file, [ASHA.email]));
     assert.equal(code, 1);
-    assert.match(err, /^Can't (connect to the database|fill the menu): .+\n$/);
+    assert.match(err, /^Can't (connect to the database|fill the menu|make a manager): .+\n$/);
     assert.doesNotMatch(out + err, /s3cret/);
     assert.equal(out, ''); // nobody was let in
   })));

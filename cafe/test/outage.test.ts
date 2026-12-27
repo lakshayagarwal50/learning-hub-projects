@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { connect, explain } from '../src/database.ts';
 import { createAccounts } from '../src/accounts/accounts.ts';
 import { createMenuStore } from '../src/menu/store.ts';
+import { createStaff } from '../src/staff/staff.ts';
 import { cable } from './cable.ts';
 import { ASHA, brokenAccounts, brokenMenu, browser, freshDatabase, onAtlas, serve } from './helpers.ts';
 
@@ -13,9 +14,11 @@ for (const trouble of ['cut', 'frozen'] as const) {
     const line = await cable(t, freshDatabase(t).url);
     const connection = await connect(line.url);
     t.after(() => connection.close());
+    const parts = { connection, appUrl: 'http://localhost:3000', sendMail: async () => {}, later: (work: () => Promise<unknown>) => { work().catch(() => {}); } };
     const { send, port, errors } = await serve(t, {
       menu: await createMenuStore(connection),
-      accounts: await createAccounts({ connection, appUrl: 'http://localhost:3000', sendMail: async () => {}, later: (work) => { work().catch(() => {}); } }),
+      accounts: await createAccounts(parts),
+      staff: createStaff(parts),
     });
     assert.equal((await send('/dishes')).status, 200);
 
@@ -24,7 +27,7 @@ for (const trouble of ['cut', 'frozen'] as const) {
     const id = '0'.repeat(24);
     const tea = { name: 'tea', priceInPaise: 1, vegetarian: true, category: 'drinks' };
     const requests = [['/dishes'], ['/dishes?category=snacks'], ['/dishes?search=tea'], [`/dishes/${id}`], ['/categories'],
-      ['/dishes', 'POST', tea], [`/dishes/${id}`, 'PATCH', { priceInPaise: 2 }], [`/dishes/${id}`, 'DELETE'],
+      ['/dishes', 'POST', tea], [`/dishes/${id}`, 'PATCH', { priceInPaise: 2 }], [`/dishes/${id}`, 'DELETE'], ['/staff'],
       ['/login', 'POST', { email: ASHA.email, password: ASHA.password }], ['/signup', 'POST', { email: ASHA.email }], ['/password-reset', 'POST', { email: ASHA.email }],
       ['/signup/finish', 'POST', { token: 'x', name: 'Asha', password: ASHA.password }], ['/password-reset/finish', 'POST', { token: 'x', password: ASHA.password }]] as const;
     const answers = await Promise.all(requests.map(([path, method, body]) => send(path, method, body)));

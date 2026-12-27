@@ -5,9 +5,11 @@ import { text as readAll } from 'node:stream/consumers';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { setTimeout as wait } from 'node:timers/promises';
 import { checkBody } from '../src/checks.ts';
 import { dishChange, newDish } from '../src/menu/schemas.ts';
-import { KEY, startCafe } from './helpers.ts';
+import { createMenuStore } from '../src/menu/store.ts';
+import { COOK, GUEST, MANAGER, fill, freshDatabase, serve, slowSender, startCafe } from './helpers.ts';
 
 const idli = { name: 'Idli', priceInPaise: 4000, vegetarian: true, category: 'snacks' };
 
@@ -177,27 +179,68 @@ test('no such dish: 404. But a wrong body comes first', async (t) => {
   }
 });
 
-test('without the right key, nothing changes, and nothing is given away', async (t) => {
-  const { send, dishes, raw } = await rawCafe(t);
+test('only a manager changes the menu. For the others, nothing changes, and nothing is given away', async (t) => {
+  const { send, dishes, raw, changes } = await rawCafe(t);
   const path = `/dishes/${dishes[1]!._id}`;
   const before = (await send('/dishes')).body;
-  for (const key of [null, 'wrong', '', `${KEY}x`, KEY.slice(0, -1), KEY.toUpperCase()]) {
+  for (const [session, answer] of [[null, [401, 'not_logged_in']], ['wrong', [401, 'not_logged_in']], ['', [401, 'not_logged_in']], [GUEST, [403, 'not_allowed']], [COOK, [403, 'not_allowed']]] as const) {
     // a good request, a dish that doesn't exist, and a wrong body: always the same answer
-    for (const [to, method, body] of [['/dishes', 'POST', idli], ['/dishes', 'POST', {}], [path, 'PATCH', { soldOut: true }], [path, 'DELETE'], ['/dishes/abc', 'DELETE']] as const) {
-      const res = await send(to, method, body, key);
-      assert.deepEqual([res.status, res.body.error.code], [401, 'unauthorized'], `${key} ${method}`);
-      assert.equal(res.headers.get('www-authenticate'), 'Bearer');
+    for (const [to, method, body] of [['/dishes', 'POST', idli], ['/dishes', 'POST', {}], [path, 'DELETE'], ['/dishes/abc', 'DELETE'], [path, 'PATCH', { priceInPaise: 1 }]] as const) {
+      const res = await send(to, method, body, session);
+      assert.deepEqual([res.status, res.body.error.code], answer, `${session} ${method}`);
     }
+    if (session !== COOK) assert.deepEqual([(await send(path, 'PATCH', { soldOut: true }, session)).status, (await send('/dishes/abc', 'PATCH', {}, session)).status], [answer[0], answer[0]]);
   }
   // Nobody even looks at the body: not at broken JSON, a wrong type, or 50 KB
-  for (const request of [{ body: '{"name":' }, { headers: { 'content-type': 'text/plain' } }, { body: 'x'.repeat(50_000) }]) {
-    assert.equal((await raw({ ...request, headers: { ...request.headers, authorization: 'Bearer wrong' } })).status, 401);
-  }
-  for (const authorization of [KEY, `Basic ${KEY}`, `Bearer ${KEY} ${KEY}`, `xBearer ${KEY}`]) {
-    assert.equal((await raw({ headers: { authorization } })).status, 401, authorization);
+  for (const [session, status] of [['wrong', 401], [GUEST, 403], [COOK, 403]] as const) {
+    for (const request of [{ body: '{"name":' }, { headers: { 'content-type': 'text/plain' } }, { body: 'x'.repeat(50_000) }]) {
+      assert.equal((await raw({ ...request, headers: { ...request.headers, cookie: `session=${session}` } })).status, status);
+    }
   }
   assert.deepEqual((await send('/dishes')).body, before);
-  assert.equal((await raw({ headers: { authorization: `bearer  ${KEY}` } })).status, 201); // the word is not case-sensitive
+  assert.deepEqual(changes, []);
+});
+
+test('the cook may say that something has run out, or is back, and nothing else', async (t) => {
+  const { send, dishes } = await startCafe(t);
+  const path = `/dishes/${dishes[1]!._id}`;
+  const before = (await send(path)).body;
+  for (const soldOut of [true, false]) assert.deepEqual((await send(path, 'PATCH', { soldOut }, COOK)).body, { ...before, soldOut });
+  const both = await send(path, 'PATCH', { soldOut: true, priceInPaise: 1, name: 'x' }, COOK);
+  const only = 'can only be changed by a manager';
+  assert.deepEqual([both.status, both.body.error.code, both.body.error.fields], [403, 'not_allowed', { name: only, priceInPaise: only }]);
+  assert.deepEqual((await send(path)).body, before); // not even the part that was allowed
+  for (const wrong of [{ soldOut: 'no' }, { priceInPaise: -1 }]) assert.equal((await send(path, 'PATCH', wrong, COOK)).status, 400);
+  assert.equal((await send(`/dishes/${'0'.repeat(24)}`, 'PATCH', { soldOut: true }, COOK)).status, 404);
+});
+
+test('the log says who has changed what, and only if it worked', async (t) => {
+  const { send, dishes, changes } = await startCafe(t);
+  const path = `/dishes/${dishes[1]!._id}`;
+  const { id } = (await send('/dishes', 'POST', idli)).body;
+  await send('/dishes', 'POST', idli); // 409
+  await send(path);
+  await send(`${path}?x=1`, 'PATCH', { soldOut: true }, COOK);
+  await send(path, 'PATCH', { priceInPaise: 1 }, COOK); // 403
+  await send(path.toUpperCase().replace('/DISHES', '/dishes'), 'PATCH', { soldOut: false }, COOK);
+  await send(path.toUpperCase().replace('/DISHES', '/dishes'), 'DELETE');
+  assert.deepEqual(changes, [`manager m1: POST /dishes/${id}`, `staff s1: PATCH ${path}`, `staff s1: PATCH ${path}`, `manager m1: DELETE ${path}`]);
+});
+
+test('whoever hangs up before the answer is in the log all the same', async (t) => {
+  const { connection } = freshDatabase(t);
+  const { dishes } = await fill(connection);
+  const store = await createMenuStore(connection);
+  const path = `/dishes/${dishes[1]!._id}`;
+  const gone = Promise.withResolvers<void>();
+  // the answer isn't sent until the visitor has gone
+  const { port, changes, errors } = await serve(t, { menu: { ...store, updateDish: async (...args) => { const saved = await store.updateDish(...args); await gone.promise; return saved; } } });
+  await (await slowSender(port, path, 'PATCH', { priceInPaise: 1 }, MANAGER)).hangUpAfterSending();
+  await wait(100);
+  gone.resolve();
+  await wait(50);
+  assert.deepEqual([changes, errors], [[`manager m1: PATCH ${path}`], []]);
+  assert.equal((await store.getDish(String(dishes[1]!._id)))!.priceInPaise, 1);
 });
 
 test('bodies that cannot be read', async (t) => {
@@ -225,7 +268,7 @@ test('bodies that cannot be read', async (t) => {
 
 test('a body that says it is too large gets its answer at once', async (t) => {
   const { port } = await rawCafe(t);
-  const req = http.request({ port, path: '/dishes', method: 'POST', headers: { authorization: `Bearer ${KEY}`, 'content-type': 'application/json', 'content-length': 50_000 } });
+  const req = http.request({ port, path: '/dishes', method: 'POST', headers: { cookie: `session=${MANAGER}`, 'content-type': 'application/json', 'content-length': 50_000 } });
   t.after(() => req.destroy());
   req.on('error', () => {});
   req.write('{'); // and the rest never comes
@@ -236,12 +279,12 @@ test('a body that says it is too large gets its answer at once', async (t) => {
 test('no body at all: it says so', async (t) => {
   const { port, dishes } = await startCafe(t);
   for (const [method, path] of [['POST', '/dishes'], ['PATCH', `/dishes/${dishes[0]!._id}`]] as const) {
-    const res = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { authorization: `Bearer ${KEY}` } });
+    const res = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { cookie: `session=${MANAGER}` } });
     assert.deepEqual([res.status, await res.json()], [400, { error: { code: 'invalid_json', message: 'The body is empty' } }]);
   }
   // curl -X POST sends no Content-Length at all. Node's own client always does, so we write this one by hand.
   const line = net.connect(port, '127.0.0.1');
-  line.end(`POST /dishes HTTP/1.1\r\nHost: x\r\nConnection: close\r\nAuthorization: Bearer ${KEY}\r\nContent-Type: application/json\r\n\r\n`);
+  line.end(`POST /dishes HTTP/1.1\r\nHost: x\r\nConnection: close\r\nCookie: session=${MANAGER}\r\nContent-Type: application/json\r\n\r\n`);
   assert.match(await readAll(line), /^HTTP\/1\.1 400 [^]*The body is empty/);
 });
 
@@ -250,8 +293,8 @@ test('the connection can be used again after a refused body', async (t) => {
   const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
   t.after(() => agent.destroy());
   const ports = new Set<number>();
-  for (const [key, size, status] of [['wrong', 5_000, 401], [KEY, 50_000, 413], [KEY, 5_000, 400], [KEY, 0, 400]] as const) {
-    const req = http.request({ agent, port, path: '/dishes', method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' } });
+  for (const [key, size, status] of [['wrong', 5_000, 401], [MANAGER, 50_000, 413], [MANAGER, 5_000, 400], [MANAGER, 0, 400]] as const) {
+    const req = http.request({ agent, port, path: '/dishes', method: 'POST', headers: { cookie: `session=${key}`, 'content-type': 'application/json' } });
     req.end('x'.repeat(size));
     const [res] = await once(req, 'response');
     assert.equal(res.statusCode, status);
@@ -265,7 +308,7 @@ test('the connection can be used again after a refused body', async (t) => {
 
 test('a visitor who hangs up in the middle is no bug of ours', async (t) => {
   const { port, send, errors } = await startCafe(t);
-  const req = http.request({ port, path: '/dishes', method: 'POST', headers: { authorization: `Bearer ${KEY}`, 'content-type': 'application/json', 'content-length': 100 } });
+  const req = http.request({ port, path: '/dishes', method: 'POST', headers: { cookie: `session=${MANAGER}`, 'content-type': 'application/json', 'content-length': 100 } });
   req.on('error', () => {});
   req.write('{"name":');
   await new Promise((done) => setTimeout(done, 100));
@@ -280,7 +323,7 @@ async function rawCafe(t: TestContext) {
   const cafe = await startCafe(t);
   const raw = async ({ body = JSON.stringify(idli), headers = {}, chunked = false }: { body?: string | Buffer; headers?: Record<string, string>; chunked?: boolean }) => {
     const req = http.request({ port: cafe.port, path: '/dishes', method: 'POST', headers: {
-      authorization: `Bearer ${KEY}`, 'content-type': 'application/json', ...(!chunked && { 'content-length': Buffer.byteLength(body) }), ...headers,
+      cookie: `session=${MANAGER}`, 'content-type': 'application/json', ...(!chunked && { 'content-length': Buffer.byteLength(body) }), ...headers,
     } });
     if (chunked) req.flushHeaders(); // sent before the size is known, so Node sends the body in chunks
     req.end(body);

@@ -1,5 +1,6 @@
 // What users, sessions and links look like in the database.
 import { Schema, type Connection, type InferSchemaType } from 'mongoose';
+import { ROLES } from './roles.ts';
 
 const strictness = { strict: 'throw', strictQuery: 'throw' } as const;
 
@@ -7,7 +8,8 @@ const userSchema = new Schema({
   name: { type: String, required: true },
   email: { type: String, required: true, unique: true, lowercase: true },
   passwordHash: { type: String, required: true, select: false }, // has to be asked for by name
-  // Goes up with every new password, and with "log out everywhere". Sessions and links remember the number
+  role: { type: String, required: true, enum: ROLES, default: 'customer' }, // nobody can choose it when signing up
+  // Goes up with every new password, every new role, and with "log out everywhere". Sessions and links remember the number
   // from when they were made. If it's a different one now, they're worthless.
   version: { type: Number, required: true, default: 0 },
 }, strictness);

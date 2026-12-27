@@ -118,7 +118,7 @@ it expires, whatever happens. With one server and one database, the lookup takes
 **37. Argon2id from Node itself.** It's the first choice of OWASP, and `node:crypto` has it since version 24.7, so there's no package to install. We use the least that OWASP recommends (19 MiB, 2 rounds, 1 lane): about 20 ms
 here. The settings are saved with each hash, so they can be raised later.
 
-**38. Name and password are chosen after the mail, not before.** Usually, a signup form asks for name, address and password at once. Then somebody can sign up with **Ravi's** address and a password of their own, and
+**38. Name and password are chosen after the mail, not before.** Usually, a signup form asks for name, address and password at once. Then somebody can sign up with **Zoya's** address and a password of their own, and
 wait until he clicks on "confirm" without thinking. From then on, they share an account. Here, only the owner of the mailbox ever chooses anything. Two more things get simpler: there are no unconfirmed accounts
 that have to be cleared away, and nobody can block an address. The price: one more step for the visitor.
 
@@ -147,10 +147,46 @@ At most three open links per address and purpose keep at least the mailboxes fro
 
 **48. An independent review.** It found two bugs in the links for a new password. Dead links still counted as open: a thief who had changed the password could thereby keep the owner from getting a new link for an hour.
 And whoever clicked on an old link destroyed the new one along with it. Also fixed: under heavy load, the time gave away who has an account. 1000 requests at the same moment got 96 mails instead of three. And a
-stranger could choose the **name** on Ravi's account, because it was asked for before the mail. Now the name comes after it, like the password.
+stranger could choose the **name** on Zoya's account, because it was asked for before the mail. Now the name comes after it, like the password.
 
 **49. Left as it is: a visitor who hangs up while the program is stopping.** Then nobody waits for the rest of their request. In one of six tries, a new password was saved, but the mail about it was lost. That would need a list
 of all running requests, for a very rare moment.
 
 **50. 344 deliberate faults, all noticed in the end.** At first, 16 weren't, and there are better tests for them now. The nicest one: "log out everywhere" logged out **everybody**. The first run was worthless, by the way:
 the computer was so busy that even unchanged copies failed. Since then, an unchanged copy runs along with every 24 faults.
+
+## Café 4
+
+**51. Roles, and one table.** `roles.ts` says what each role may do. All other files ask for a **permission** (`may(role, 'change the menu')`), and never for a role. If the staff may do more one day, one line changes.
+Rejected: `if (user.role === 'manager')` in many places. Then nobody can say any more who may do what. Also rejected: roles and permissions in the database, to be put together by the manager. Three fixed roles are enough for a café.
+
+**52. One role each.** Meera is a manager, and may do everything that staff may do. The table repeats that, instead of having one role inherit from another: it's three lines.
+
+**53. The menu key is gone.** It couldn't say who it was, and couldn't be taken away from one person only. The first manager is made on the command line: whoever can do that has access to the database anyway.
+Rejected: "the first one to sign up is the manager" (a race that a stranger can win), and a manager's password in the settings.
+
+**54. The role isn't in the cookie.** It's read from the database with every request, along with the session. So it counts at once, and nobody can write one into their cookie. That's one more advantage over a JWT (decision 36).
+
+**55. A new role ends all sessions.** OWASP recommends a new session whenever somebody may do more. It's the version number from café 3, so it costs nothing. We do it for every change, also downwards: one rule is easier than two.
+
+**56. Nobody changes their own role.** That's simpler than counting the managers, and has the same effect: the last one can't disappear. For two at the same moment, the changes wait in a queue, and each one asks again whether
+the person is still a manager. The queue came from the links in café 3, and is now a file of its own. With two servers, it would have to be a transaction.
+
+**57. Staff may change one field.** `PATCH /dishes/:id` lets staff in, and then looks at the fields. Rejected: an address of its own, such as `POST /dishes/:id/sold-out`. That would be a second way to change the same thing, and Priya's page
+sends `soldOut` anyway.
+
+**58. 401 or 403.** Not logged in: 401, "log in and try again". Logged in, but not allowed: 403, trying again doesn't help. We could also hide `/staff` behind a 404, but everybody can read in `/openapi.json` that it exists.
+
+**59. A log of changes.** With the key, nobody knew who had made the samosas cost one rupee. Now there's a line for each change, with ids and no names. Proper logging comes in café 7.
+
+**60. Asking twice, before the body and after it.** The first time, so that strangers can't send us anything big. The second time, because a body can take minutes, if somebody wants it to. Before, a request that was
+opened in time still worked after "log out everywhere". A gap of a few milliseconds stays. For the staff, the queue closes it, as far as roles are concerned.
+
+**61. An independent review.** It found three real bugs. A manager could change their own role by writing their id in **capital letters**: MongoDB takes them for the same id, and our `===` didn't. In the end, nobody was a manager any more.
+A request with a slowly sent body outlived logging out (decision 60). And whoever hung up at once was missing from the log, because it was written after the answer. Also new since then: all managers hear of a new manager.
+
+**62. Left as it is: managers don't have to type their password again** when they change roles. With a stolen cookie, a thief could make their own account a manager. Now at least the real managers get a mail at once.
+Asking for the password again would be the next step, if the café were a bank.
+
+**63. 428 deliberate faults, all noticed in the end.** At first, about ten weren't. The best one: without the queue for links, a hundred requests at the same moment still got only three mails, because HTTP had pulled them apart.
+Now the test calls the function itself. Not counted: faults that change nothing, such as comparing an address in capital letters. The model turns it into small letters anyway.

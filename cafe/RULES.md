@@ -4,8 +4,8 @@ What the app must do, written before the code. The tests in `test/` check them. 
 10 seconds, and the default port, host and database address.
 
 **Café 1** was the menu, only for reading. **Café 2** lets Meera change it: add a dish, change it, take it away. Everything that comes in is checked.
-Changes need a **secret key**. And the API describes itself, in `/openapi.json`. **Café 3** gives people accounts: signing up, logging in and out, and a new password if
-the old one is forgotten. A customer still can't change the menu: who may do what comes in café 4, and until then, the key stays.
+And the API describes itself, in `/openapi.json`. **Café 3** gives people accounts: signing up, logging in and out, and a new password if
+the old one is forgotten. **Café 4** says who may do what: customers, staff and managers. The key is gone.
 
 ## A dish
 
@@ -30,9 +30,9 @@ position on the menu, which stays inside. No two categories have the same positi
 |---|---|---|
 | `GET /dishes` | the whole menu, in the order of the categories, and by name inside each one | 200, a list |
 | `GET /dishes/:id` | one dish | 200 |
-| `POST /dishes` | adds a dish. **Needs the key** | 201, the dish, and its address in `Location` |
-| `PATCH /dishes/:id` | changes only the fields that are sent. **Needs the key** | 200, the whole dish |
-| `DELETE /dishes/:id` | takes it away. **Needs the key** | 204, without a body |
+| `POST /dishes` | adds a dish. **Managers only** | 201, the dish, and its address in `Location` |
+| `PATCH /dishes/:id` | changes only the fields that are sent. **Managers**, and `soldOut` alone also **staff** | 200, the whole dish |
+| `DELETE /dishes/:id` | takes it away. **Managers only** | 204, without a body |
 | `GET /categories` | all categories, in the order of the menu | 200, a list |
 | `GET /health` | says that the server is alive | 200 `{ "status": "ok" }` |
 | `GET /openapi.json` | the description of this API, for programs (OpenAPI 3.1) | 200 |
@@ -56,9 +56,6 @@ position on the menu, which stays inside. No two categories have the same positi
 
 `PATCH` takes the same fields, at least one of them, and no defaults. The `id` can't be sent. Categories can't be changed through the API.
 
-**The key** is in the program's environment, as `MENU_KEY`: 20 to 200 visible ASCII characters, without spaces. It's sent as `Authorization: Bearer <key>`.
-If no key is set, the menu is read-only.
-
 ## Accounts
 
 | Field | Rules |
@@ -67,7 +64,7 @@ If no key is set, the menu is read-only.
 | `email` | a valid address, up to 254 characters. Capital letters don't count, and it's kept in small letters. Never twice |
 | `password` | 15 to 200 characters, at least 5 different ones. Everything is allowed, spaces and emojis too, and nothing else is demanded |
 
-A password is never stored, only its slow hash (Argon2id). It's never in an answer, a mail or the log. A **user** in an answer is `{ "id", "name", "email" }`.
+A password is never stored, only its slow hash (Argon2id). It's never in an answer, a mail or the log. A **user** in an answer is `{ "id", "name", "email", "role" }`.
 
 | Request | Body | Does | Success |
 |---|---|---|---|
@@ -88,6 +85,26 @@ called `__Host-session`, otherwise `session`. The database only knows its hash.
 
 **Mails** aren't really sent yet. They're printed where the program runs.
 
+## Roles
+
+Everybody has exactly one role. Whoever signs up is a **customer**, and can't choose anything else.
+
+| | Customer | Staff | Manager |
+|---|---|---|---|
+| read the menu (also without logging in) | yes | yes | yes |
+| mark a dish as sold out, or as back | | yes | yes |
+| everything else about the menu | | | yes |
+| see and change who works here | | | yes |
+
+| Request (all only for managers) | Body | Does | Success |
+|---|---|---|---|
+| `GET /staff` | | everybody who works here, managers first, then by name | 200, a list of users |
+| `POST /staff` | `email`, `role` | gives a role to somebody who has an account | 201, the user, and `Location` |
+| `PATCH /staff/:id` | `role` | changes the role | 200, the user |
+| `DELETE /staff/:id` | | they're a customer again. The account stays | 204 |
+
+`role` is `staff` or `manager`. The very first manager signs up like everybody else, and is then made a manager on the café's computer: `npm run make-manager -- meera@example.com`.
+
 ## When something's wrong
 
 Every error is JSON in the same shape: `{ "error": { "code": "not_found", "message": "…" } }`. `invalid_dish` also has `fields`, if single fields are
@@ -104,8 +121,11 @@ to blame, with one message for each: `{ "error": { "code": "invalid_dish", "mess
 | there's no body, it's empty, or it isn't valid JSON | 400 | `invalid_json` |
 | the body isn't an object or is `{}` in a `PATCH`, or a field is missing, wrong or unknown, or there's no such category | 400 | `invalid_dish` |
 | another dish has this name already | 409 | `name_taken` |
-| the key is missing or wrong | 401 | `unauthorized`, and `WWW-Authenticate: Bearer` |
-| no key is set in the program, so nobody can change anything | 403 | `read_only` |
+| logged in, but this role may not do it | 403 | `not_allowed`. If only some fields are forbidden, they're in `fields` |
+| a manager wants to change their own role | 403 | `own_role` |
+| nobody with this address has an account | 404 | `no_account` |
+| this person works here already | 409 | `works_here` |
+| there's nobody with this id among the staff, but perhaps among the customers | 404 | `not_found` |
 | a field about an account is missing, wrong or unknown | 400 | `invalid_input`, with `fields` like `invalid_dish` |
 | the link is unknown, used, or too old | 400 | `invalid_link` |
 | wrong password, or no such account | 401 | `wrong_login`, **the same for both** |
@@ -138,7 +158,7 @@ What isn't proper HTTP at all (a broken first line, headers that are far too lar
     works again without a restart.
 16. On `SIGTERM` or Ctrl+C, once the program is listening, running requests are finished first, then the database is closed, and the program ends with code 0. If it takes longer than 10
     seconds, it ends anyway, with code 1.
-17. Wrong settings (`PORT`, `MENU_KEY`, `APP_URL`) stop the program at the start, before it connects. It names **all** of them at once, and never shows the key.
+17. Wrong settings (`PORT`, `APP_URL`) stop the program at the start, before it connects. It names **all** of them at once, and never repeats a value.
 18. `npm run seed` only fills an **empty** menu. If there's a dish or a category already, it changes nothing, and ends with code 1. If two run at the same
     moment, one fills it, and the other ends with code 1.
 19. Addresses are strict: `/Dishes` and `/dishes/` are 404. No answer says which framework we use.
@@ -148,7 +168,8 @@ What isn't proper HTTP at all (a broken first line, headers that are far too lar
 20. Nothing is converted. `"vegetarian": "no"`, `"priceInPaise": "4000"` and `"soldOut": 1` are errors. MongoDB's own helper, Mongoose, would save the first one as `false`.
 21. **All** wrong fields are reported at once, each with one message. An unknown field such as `price` is an error, too.
 22. A `PATCH` with only the price changes only the price. A dish that's sold out stays sold out.
-23. The key is checked first of all. Without it, nobody finds out whether a dish exists or whether a body is right, and the body isn't read.
+23. Who's asking is checked first of all. If they may not do it, they don't find out whether a dish exists or whether a body is right, and the body isn't read. (The cook may change a dish a little, and so does find out: cases 53 and 54.) After the body has arrived,
+    the café asks once more: whoever was logged out while it was on its way is too late.
     Two exceptions come even earlier: an address that can't be read at all (400), and another website (case 45).
 24. If the body is wrong **and** the dish doesn't exist, the answer is 400. The body is checked first.
 25. Two requests that add the same name at the same moment: one gets 201, the other 409. That also makes a second try harmless, when the first answer was lost.
@@ -166,7 +187,7 @@ What isn't proper HTTP at all (a broken first line, headers that are far too lar
 
 33. Nobody can find out who has an account. Signing up, logging in and a forgotten password give the same answer either way, and don't take noticeably longer.
 34. Somebody signs up with an address that has an account already: the answer is the same 202, but the mail says so, and has a link for a new password.
-35. Asha asks for an account with **Ravi's** address: only Ravi gets the link, and only he can choose the name and the password. Until then there is no account, so the address isn't blocked for him either.
+35. Asha asks for an account with **Zoya's** address: only Zoya gets the link, and only she can choose the name and the password. Until then there is no account, so the address isn't blocked for her either.
 36. Whoever asks for the mail can't put a word of their own into it. Otherwise, strangers could write advertisements to anybody, from our address.
 37. Opening a link changes nothing. Only the `POST` with the token does. Mail programs like to open links by themselves.
 38. A link still works after a password that was too short. It's used up only by success. Two at the same moment: one wins, the other gets `invalid_link`.
@@ -180,8 +201,24 @@ What isn't proper HTTP at all (a broken first line, headers that are far too lar
 45. Another website can't log anybody in or out, or change anything. The browser tells us where a request comes from (`Sec-Fetch-Site`, or `Origin`). Programs such as curl send neither, and are let through:
     they don't have anybody else's cookie. This is checked before the address and the method: a foreign `PUT` gets a 403, not a 405.
 46. If the mail can't be sent, the visitor doesn't notice, but the log does. When the program stops, mails that are on their way are finished first.
-47. A logged-in customer can't change the menu. That needs the key.
+47. A logged-in customer can't change the menu. That needs a role (café 4).
 48. `APP_URL` must begin with `https://`. Only `localhost` and `127.0.0.1` may do without.
+
+### Roles
+
+49. A new role counts from the next request on. It also ends all sessions and makes open links worthless: otherwise, a cookie stolen from a customer would become a manager's cookie. The person gets a mail about it.
+    If somebody becomes a manager, all the other managers get one, too.
+50. Setting the role that somebody has already changes nothing, logs nobody out, and isn't in the log.
+51. Nobody can change their own role, not even downwards. So once there's a manager, there's always at least one. That's true however they write their id, for example in capital letters.
+52. That's also true if two managers take each other's role away at the same moment: one of them is faster, and the other one gets `not_allowed`, or `not_logged_in` if they
+    knock a moment later. (As long as there's only one server.) If the database hangs, such changes wait for each other, and a 503 can take longer than 10 seconds.
+53. The cook sends `soldOut` together with a new price: nothing is changed, not even `soldOut`. The answer names the forbidden fields.
+54. The body is checked before single fields are: a cook who sends a wrong price gets a 400, as a manager would. Only whether a category exists isn't looked up for the cook: that's a 403.
+55. A manager can find out whether an address has an account (`no_account`). That's needed, and is the only exception to case 33. A customer's id isn't confirmed: `PATCH /staff/<id>` says `not_found`.
+56. An account from café 3 has no role yet. It's a customer's.
+57. Each successful change to the menu or the staff is one line in the log: role and id, what they did to which id, and the new role. No names, and no prices.
+    It's written as soon as the change is saved, even if nobody waits for the answer any more.
+58. If the last manager can't get in any more, `npm run make-manager` helps. It ends their sessions like every new role, but sends no mail and writes no line in the log: whoever runs it sees the result.
 
 Still missing, on purpose, until café 7: a limit on how often somebody may try to log in, and a list of stolen passwords. Until then, the program should stay on your own computer (`HOST`).
 

@@ -5,24 +5,15 @@ import { checkBody } from '../checks.ts';
 import { allowOnly, HttpError } from '../errors.ts';
 import type { Accounts } from './accounts.ts';
 import type { sessionCookie } from './cookie.ts';
+import { notLoggedIn, type Guards, type LoggedIn } from './guards.ts';
 import { emailOnly, login, newAccount, passwordChange, reset, type User } from './schemas.ts';
 
 const WRONG = 'invalid_input';
-const notLoggedIn = () => new HttpError(401, 'not_logged_in', 'Please log in first');
 const badLink = () => new HttpError(400, 'invalid_link', 'This link does not work any more. Please ask for a new one');
 
-type LoggedIn = { user: User }; // what mustBeLoggedIn puts into res.locals
-
-export function accountRoutes(accounts: Accounts, cookie: ReturnType<typeof sessionCookie>): Router {
+export function accountRoutes(accounts: Accounts, cookie: ReturnType<typeof sessionCookie>, { mustBeLoggedIn }: Guards): Router {
   const router = express.Router({ caseSensitive: true, strict: true });
 
-  const mustBeLoggedIn: RequestHandler = async (req, res, next) => {
-    const token = cookie.read(req);
-    const user = token && await accounts.whoHas(token);
-    if (!user) throw notLoggedIn();
-    res.locals.user = user;
-    next();
-  };
   const neverCached: RequestHandler = (req, res, next) => {
     res.set('Cache-Control', 'no-store');
     next();

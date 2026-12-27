@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { hashToken } from '../src/accounts/token.ts';
 import assert from 'node:assert/strict';
 import { hashPassword, isPassword } from '../src/accounts/password.ts';
-import { ASHA, KEY, startAccounts } from './helpers.ts';
+import { ASHA, startAccounts } from './helpers.ts';
 
 const NEW = 'samosa on a rainy day';
 const code = (res: { status: number; body: any }) => [res.status, res.body?.error?.code];
@@ -25,7 +25,7 @@ test('from signing up to logging out', async (t) => {
   assert.deepEqual(code(await asha.logIn()), [401, 'wrong_login']);
 
   const made = await asha.post('/signup/finish', { token, name: ' Asha ', password: ASHA.password });
-  assert.deepEqual([made.status, made.body, made.set], [201, { id: made.body.id, name: 'Asha', email: ASHA.email }, undefined]);
+  assert.deepEqual([made.status, made.body, made.set], [201, { id: made.body.id, name: 'Asha', email: ASHA.email, role: 'customer' }, undefined]);
   assert.deepEqual(code(await asha.get('/me')), loggedOut);
 
   const entered = await asha.logIn('ASHA@example.com');
@@ -95,7 +95,7 @@ test('the answer does not wait for the mail, and a mail that fails is only our p
   let fail = () => {};
   const { browser, signUp, mailErrors, finished } = await startAccounts(t, { sendMail: async ({ to }) => { if (to !== ASHA.email) await new Promise<void>((_, no) => { fail = () => no(new Error('no mail today')); }); } });
   await signUp();
-  assert.equal((await browser().post('/signup', { email: 'ravi@example.com' })).status, 202); // and the mail hasn't even left
+  assert.equal((await browser().post('/signup', { email: 'zoya@example.com' })).status, 202); // and the mail hasn't even left
   while (mailErrors.length === 0) { fail(); await new Promise((done) => setTimeout(done, 10)); }
   await finished();
   assert.equal(String(mailErrors), 'Error: no mail today');
@@ -103,12 +103,12 @@ test('the answer does not wait for the mail, and a mail that fails is only our p
 
 test('signing up with somebody else’s address gets you nothing', async (t) => {
   const { browser, mails, mailed, signUp, User } = await startAccounts(t);
-  await browser().post('/signup', { email: 'ravi@example.com' });
+  await browser().post('/signup', { email: 'zoya@example.com' });
   const first = await mailed();
-  assert.deepEqual(code(await browser().post('/signup', { email: 'ravi@example.com', name: 'WIN A PRIZE' })), invalid); // no words of a stranger
-  await signUp('ravi@example.com', NEW, 'Ravi'); // the real one isn't held up by that
+  assert.deepEqual(code(await browser().post('/signup', { email: 'zoya@example.com', name: 'WIN A PRIZE' })), invalid); // no words of a stranger
+  await signUp('zoya@example.com', NEW, 'Zoya'); // the real one isn't held up by that
   assert.deepEqual(code(await browser().post('/signup/finish', { token: first, name: 'Asha', password: ASHA.password })), badLink);
-  assert.equal((await browser().logIn('ravi@example.com', NEW)).body.name, 'Ravi');
+  assert.equal((await browser().logIn('zoya@example.com', NEW)).body.name, 'Zoya');
   assert.equal(await User.countDocuments(), 1);
 });
 
@@ -126,8 +126,8 @@ test('signing up again with an account: the mail offers a new password instead',
 test('a link works once, for one hour, and survives a password that is too short', async (t) => {
   const { browser, mailed, signUp, Link } = await startAccounts(t);
   const visitor = browser();
-  const signup = async () => { await visitor.post('/signup', { email: 'ravi@example.com' }); return mailed(); };
-  const finish = (token: string, password = ASHA.password, path = '/signup/finish') => visitor.post(path, { token, password, ...(path === '/signup/finish' && { name: 'Ravi' }) });
+  const signup = async () => { await visitor.post('/signup', { email: 'zoya@example.com' }); return mailed(); };
+  const finish = (token: string, password = ASHA.password, path = '/signup/finish') => visitor.post(path, { token, password, ...(path === '/signup/finish' && { name: 'Zoya' }) });
 
   const token = await signup();
   const { expiresAt } = (await Link.findOne().lean())!;
@@ -233,9 +233,9 @@ test('logging out: only here, or everywhere', async (t) => {
   await signUp();
   const [phone, laptop, tablet] = [browser(), browser(), browser()];
   for (const device of [phone, laptop, tablet]) await device.logIn();
-  await signUp('ravi@example.com', NEW, 'Ravi');
-  const ravi = browser();
-  await ravi.logIn('ravi@example.com', NEW);
+  await signUp('zoya@example.com', NEW, 'Zoya');
+  const zoya = browser();
+  await zoya.logIn('zoya@example.com', NEW);
   await phone.post('/logout');
   assert.equal((await laptop.get('/me')).status, 200);
   const everywhere = await laptop.delete('/me/sessions');
@@ -248,8 +248,8 @@ test('logging out: only here, or everywhere', async (t) => {
   await tablet.logIn(); // again, in the same browser: the old session ends
   assert.equal(await Session.countDocuments(), count);
   assert.notEqual(tablet.jar.cookie, old);
-  assert.equal((await ravi.get('/me')).status, 200); // "everywhere" isn't "everybody"
-  await tablet.logIn('ravi@example.com', NEW); // even if somebody else logs in there
+  assert.equal((await zoya.get('/me')).status, 200); // "everywhere" isn't "everybody"
+  await tablet.logIn('zoya@example.com', NEW); // even if somebody else logs in there
   assert.equal(await Session.countDocuments(), count);
 });
 
@@ -309,7 +309,7 @@ test('at most three open links for one address and one purpose', async (t) => {
   for (let i = 0; i < 5; i++) await ask('/password-reset', { email: ASHA.email });
   await ask('/signup', { email: ASHA.email }); // the same kind of link
   assert.equal(mails.length, 3);
-  for (let i = 0; i < 5; i++) await ask('/signup', { email: 'ravi@example.com' });
+  for (let i = 0; i < 5; i++) await ask('/signup', { email: 'zoya@example.com' });
   assert.equal(mails.length, 6);
   await ask('/signup', { email: 'third@example.com' });
   await Link.updateMany({ purpose: 'signup' }, { email: ASHA.email }); // another purpose doesn't count
@@ -320,8 +320,11 @@ test('at most three open links for one address and one purpose', async (t) => {
 });
 
 test('a hundred requests at once: still only three mails', async (t) => {
-  const { browser, mails, finished } = await startAccounts(t);
-  await Promise.all(Array.from({ length: 100 }, () => browser().post('/signup', { email: 'ravi@example.com' })));
+  const { accounts, browser, mails, finished } = await startAccounts(t);
+  await Promise.all(Array.from({ length: 30 }, () => accounts.requestSignup(ASHA.email))); // really at once, without HTTP in between
+  await finished();
+  assert.equal(mails.splice(0).length, 3);
+  await Promise.all(Array.from({ length: 100 }, () => browser().post('/signup', { email: 'zoya@example.com' })));
   await finished();
   assert.equal(mails.length, 3);
 });
@@ -370,10 +373,10 @@ test('links: only for their own purpose, tidied up after use, and a newer one st
 test('one link that cannot be saved does not stop the next ones', async (t) => {
   const { browser, mails, finished, Link } = await startAccounts(t);
   const broken = t.mock.method(Link, 'create', async () => { throw new Error('disk full'); });
-  await browser().post('/signup', { email: 'ravi@example.com' });
+  await browser().post('/signup', { email: 'zoya@example.com' });
   await finished();
   broken.mock.restore();
-  await browser().post('/signup', { email: 'ravi@example.com' });
+  await browser().post('/signup', { email: 'zoya@example.com' });
   await finished();
   assert.equal(mails.length, 1);
 });
@@ -466,8 +469,8 @@ test('answers about a person are not kept in any cache, and a customer cannot ch
   await signUp();
   const asha = browser();
   for (const res of [await asha.logIn(), await asha.get('/me'), await asha.post('/signup', {}), await asha.post('/password-reset', {}), await asha.post('/logout')]) assert.equal(res.headers.get('cache-control'), 'no-store');
-  assert.deepEqual(code(await asha.post('/dishes', { name: 'Free samosa', priceInPaise: 1, vegetarian: true, category: 'snacks' })), [401, 'unauthorized']);
-  assert.equal((await send('/dishes', 'GET', undefined, KEY)).headers.get('cache-control'), null);
+  assert.deepEqual(code(await asha.post('/dishes', { name: 'Free samosa', priceInPaise: 1, vegetarian: true, category: 'snacks' })), loggedOut);
+  assert.equal((await send('/dishes')).headers.get('cache-control'), null);
   for (const path of ['/Login', '/login/', '/ME', '/me/', '/me/other']) assert.equal((await send(path)).status, 404, path);
   for (const [path, allowed] of [['/signup', 'POST'], ['/signup/finish', 'POST'], ['/login', 'POST'], ['/logout', 'POST'], ['/me', 'GET, HEAD'], ['/me/password', 'POST'], ['/me/sessions', 'DELETE'], ['/password-reset', 'POST'], ['/password-reset/finish', 'POST']]) {
     const res = await send(path!, 'PUT');

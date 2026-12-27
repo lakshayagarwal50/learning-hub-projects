@@ -1,6 +1,7 @@
 // The API's description of itself, for programs. The fields and limits come from the schemas that check the input.
 import { z } from 'zod';
 import { emailOnly, login, newAccount, passwordChange, reset, user } from './accounts/schemas.ts';
+import { colleague, newColleague, roleChange } from './staff/schemas.ts';
 import { category, dish, dishChange, dishFilter, newDish } from './menu/schemas.ts';
 
 // io: 'input' describes what's sent, before trim and defaults. For the answers, it leaves room for new fields:
@@ -23,10 +24,9 @@ const problems = (texts: Record<number, string>) =>
 
 const OUR_SIDE = { 500: 'internal_error', 503: 'database_unavailable' };
 const header = (name: string, description: string) => ({ [name]: { description, schema: { type: 'string' } } });
-const NO_KEY = { 401: 'unauthorized', 403: 'read_only, foreign_site' };
 const BAD_BODY = { 400: 'invalid_dish, invalid_json', 409: 'name_taken', 413: 'body_too_large', 415: 'unsupported_media_type' };
-const needsKey = { security: [{ menuKey: [] }] };
 const LOGIN = { 401: 'not_logged_in' };
+const ROLE = { ...LOGIN, 403: 'not_allowed, foreign_site' }; // logged in, and with the right role
 const needsLogin = { security: [{ session: [] }] };
 const setsCookie = { headers: header('Set-Cookie', 'The session') };
 // All of these take a JSON body, and can go wrong in the same ways.
@@ -41,7 +41,7 @@ const filters = Object.entries(describe(dishFilter).properties ?? {}).map(([name
 
 export const apiDescription = {
   openapi: '3.1.1',
-  info: { title: "Meera's café", version: '3.0.0', description: 'The menu, and accounts. Every error has a code. Any change can be refused with 403 foreign_site, if another website is behind it.' },
+  info: { title: "Meera's café", version: '4.0.0', description: 'The menu, accounts, and who works here. Every error has a code. Any change can be refused with 403 foreign_site, if another website is behind it.' },
   paths: {
     '/dishes': {
       get: {
@@ -49,10 +49,10 @@ export const apiDescription = {
         responses: { 200: answer('The dishes that fit all filters', list('Dish')), ...problems({ 400: 'invalid_filter', ...OUR_SIDE }) },
       },
       post: {
-        summary: 'Add a dish', operationId: 'createDish', ...needsKey, requestBody: { required: true, content: json(ref('NewDish')) },
+        summary: 'Add a dish (managers)', operationId: 'createDish', ...needsLogin, requestBody: { required: true, content: json(ref('NewDish')) },
         responses: {
           201: { ...answer('The new dish', ref('Dish')), headers: header('Location', 'Its address') },
-          ...problems({ ...BAD_BODY, ...NO_KEY, ...OUR_SIDE }),
+          ...problems({ ...BAD_BODY, ...ROLE, ...OUR_SIDE }),
         },
       },
     },
@@ -63,15 +63,15 @@ export const apiDescription = {
         responses: { 200: answer('The dish', ref('Dish')), ...problems({ 400: 'invalid_url', 404: 'not_found', ...OUR_SIDE }) },
       },
       patch: {
-        summary: 'Change some fields of a dish', operationId: 'updateDish', ...needsKey, requestBody: { required: true, content: json(ref('DishChange')) },
+        summary: 'Change some fields of a dish (managers. Staff: only soldOut)', operationId: 'updateDish', ...needsLogin, requestBody: { required: true, content: json(ref('DishChange')) },
         responses: {
           200: answer('The whole dish, as it is now', ref('Dish')),
-          ...problems({ ...BAD_BODY, 400: 'invalid_dish, invalid_json, invalid_url', 404: 'not_found', ...NO_KEY, ...OUR_SIDE }),
+          ...problems({ ...BAD_BODY, 400: 'invalid_dish, invalid_json, invalid_url', 404: 'not_found', ...ROLE, ...OUR_SIDE }),
         },
       },
       delete: {
-        summary: 'Take a dish away', operationId: 'deleteDish', ...needsKey,
-        responses: { 204: { description: 'Gone' }, ...problems({ 400: 'invalid_url', 404: 'not_found', ...NO_KEY, ...OUR_SIDE }) },
+        summary: 'Take a dish away (managers)', operationId: 'deleteDish', ...needsLogin,
+        responses: { 204: { description: 'Gone' }, ...problems({ 400: 'invalid_url', 404: 'not_found', ...ROLE, ...OUR_SIDE }) },
       },
     },
     '/categories': {
@@ -104,6 +104,29 @@ export const apiDescription = {
     },
     '/password-reset': post('requestReset', 'Password forgotten: a link comes by mail', withBody('EmailOnly'), { 202: { description: 'Always the same, whether there is an account or not' } }),
     '/password-reset/finish': post('finishReset', 'Choose a new password, with the token from the mail', withBody('Reset', { 400: 'invalid_input, invalid_json, invalid_link' }), { 204: { description: 'Changed, and logged out everywhere' } }),
+    '/staff': {
+      get: {
+        summary: 'Who works here (managers)', operationId: 'listStaff', ...needsLogin,
+        responses: { 200: answer('Managers first, then by name', list('Colleague')), ...problems({ ...LOGIN, 403: 'not_allowed', ...OUR_SIDE }) },
+      },
+      ...post('addColleague', 'Give a role to somebody who has an account (managers)', withBody('NewColleague', { ...ROLE, 404: 'no_account', 409: 'works_here' }),
+        { 201: { ...answer('The new colleague', ref('Colleague')), headers: header('Location', 'Their address') } }, needsLogin),
+    },
+    '/staff/{id}': {
+      parameters: [id],
+      patch: {
+        summary: 'Change the role (managers)', operationId: 'changeRole', ...needsLogin,
+        requestBody: { required: true, content: json(ref('RoleChange')) },
+        responses: {
+          200: answer('The colleague', ref('Colleague')),
+          ...problems({ ...ROLE, 400: 'invalid_input, invalid_json, invalid_url', 403: 'not_allowed, own_role, foreign_site', 404: 'not_found', 413: BAD_BODY[413], 415: BAD_BODY[415], ...OUR_SIDE }),
+        },
+      },
+      delete: {
+        summary: 'They stop working here, and are a customer again (managers)', operationId: 'removeColleague', ...needsLogin,
+        responses: { 204: { description: 'Gone' }, ...problems({ ...ROLE, 400: 'invalid_url', 403: 'not_allowed, own_role, foreign_site', 404: 'not_found', ...OUR_SIDE }) },
+      },
+    },
     '/health': {
       get: {
         summary: 'Is the server alive?', operationId: 'health',
@@ -118,8 +141,9 @@ export const apiDescription = {
     schemas: {
       Dish: describe(dish), NewDish: describe(newDish), DishChange: { ...describe(dishChange), minProperties: 1 },
       User: describe(user), EmailOnly: describe(emailOnly), NewAccount: describe(newAccount), Reset: describe(reset), Login: describe(login), PasswordChange: describe(passwordChange),
+      Colleague: describe(colleague), NewColleague: describe(newColleague), RoleChange: describe(roleChange),
       Category: describe(category), Error: describe(error),
     },
-    securitySchemes: { menuKey: { type: 'http', scheme: 'bearer' }, session: { type: 'apiKey', in: 'cookie', name: '__Host-session', description: 'On localhost, without https, it is only called session' } },
+    securitySchemes: { session: { type: 'apiKey', in: 'cookie', name: '__Host-session', description: 'On localhost, without https, it is only called session' } },
   },
 };

@@ -7,6 +7,7 @@ The API of a small café, which grows step by step. Built with Express, Mongoose
 | Café 1 | the menu: list, search, filter | `cafe-1` |
 | Café 2 | changing the menu: every input is checked, and the API describes itself | `cafe-2` |
 | Café 3 | accounts: signing up, logging in and out, a new password | `cafe-3` |
+| Café 4 | roles: customer, staff and manager. The menu key is gone | `cafe-4` |
 
 ## Start
 
@@ -35,23 +36,6 @@ curl "localhost:3000/dishes?search=paneer%20roll"
 curl localhost:3000/categories
 ```
 
-### Changing the menu
-
-Changes need a key. Without one, the menu is read-only. Make your own, and put it into `.env` as `MENU_KEY`:
-
-```sh
-node -p "crypto.randomBytes(32).toString('hex')"
-```
-
-Then start the server again. In the examples, replace `<key>` with yours, and `<id>` with the id of a dish:
-
-```sh
-curl localhost:3000/dishes -H "Authorization: Bearer <key>" --json '{ "name": "Idli", "priceInPaise": 4000, "vegetarian": true, "category": "snacks" }'
-curl -X PATCH localhost:3000/dishes/<id> -H "Authorization: Bearer <key>" --json '{ "soldOut": true }'
-curl -X DELETE localhost:3000/dishes/<id> -H "Authorization: Bearer <key>"
-curl localhost:3000/openapi.json
-```
-
 ### Accounts
 
 There's no website yet, and no real mail service, so the mails are printed in the terminal where the server runs. Take the token after `#token=` from there. `-c` and `-b` make curl keep
@@ -64,6 +48,27 @@ curl -c jar.txt localhost:3000/login --json '{ "email": "asha@example.com", "pas
 curl -b jar.txt localhost:3000/me
 curl -b jar.txt -X POST localhost:3000/logout
 ```
+
+### Roles, and changing the menu
+
+Whoever signs up is a customer. The first manager is made on the command line. After that, log in again:
+
+```sh
+npm run make-manager -- meera@example.com
+```
+
+In the examples, `<id>` is the id of a dish, and `jar.txt` holds the cookie of somebody who may do this:
+
+```sh
+curl -b jar.txt localhost:3000/dishes --json '{ "name": "Idli", "priceInPaise": 4000, "vegetarian": true, "category": "snacks" }'
+curl -b jar.txt -X PATCH localhost:3000/dishes/<id> --json '{ "soldOut": true }'
+curl -b jar.txt -X DELETE localhost:3000/dishes/<id>
+curl -b jar.txt localhost:3000/staff --json '{ "email": "ravi@example.com", "role": "staff" }'
+curl -b jar.txt localhost:3000/staff
+curl localhost:3000/openapi.json
+```
+
+(`MENU_KEY`, from café 2, is gone. You can take it out of your `.env`.)
 
 **Don't put it on the open internet yet.** Nothing stops anybody from trying passwords all day long. That comes in café 7.
 
@@ -89,9 +94,9 @@ The code stays the same. Only the address in `.env` changes:
 
 - `RULES.md`: what it must do, including the awkward cases
 - `DECISIONS.md`: what was chosen, what was rejected, and why
-- `src/`: `server.ts` starts and stops, `app.ts` puts the parts together, `database.ts` connects, `config.ts` checks the settings, `key.ts` lets
-  only Meera change things, `body.ts` reads JSON, `checks.ts` says what's wrong with it, `origin.ts` turns other websites away, `later.ts` does what nobody has to wait for, `errors.ts` turns errors into answers, `openapi.ts` describes the API, `seed.ts` fills an empty database
+- `src/`: `server.ts` starts and stops, `app.ts` puts the parts together, `database.ts` connects, `config.ts` checks the settings, `body.ts` reads JSON, `checks.ts` says what's wrong with it, `origin.ts` turns other websites away, `later.ts` does what nobody has to wait for, `queue.ts` does things one by one, `errors.ts` turns errors into answers, `openapi.ts` describes the API, `seed.ts` fills an empty menu, `make-manager.ts` makes the first manager
 - `src/menu/`: `routes.ts` (addresses), `schemas.ts` (what may come in, and what goes out), `filter.ts` (checks the filters), `store.ts` (asks the database), `models.ts` (what a dish is in the database),
   `sample.ts` (Meera's menu)
-- `src/accounts/`: `routes.ts` (addresses), `accounts.ts` (what happens), `schemas.ts`, `models.ts`, `password.ts` (the slow hash), `token.ts` (for cookies and links), `cookie.ts`, `mails.ts`
-- `test/`: `accounts.test.ts` (accounts), `menu.test.ts` (what visitors see), `changes.test.ts` (changing the menu), `openapi.test.ts` (is the description true?), `config.test.ts` (settings), `models.test.ts` (what the database lets in), `program.test.ts` (starting and stopping), `outage.test.ts` (no database)
+- `src/accounts/`: `routes.ts` (addresses), `accounts.ts` (what happens), `schemas.ts`, `models.ts`, `password.ts` (the slow hash), `token.ts` (for cookies and links), `cookie.ts`, `mails.ts`, `roles.ts` (who may do what), `guards.ts` (asks that at the door)
+- `src/staff/`: who works here. `routes.ts`, `staff.ts`, `schemas.ts`
+- `test/`: `accounts.test.ts` (accounts), `staff.test.ts` (roles), `menu.test.ts` (what visitors see), `changes.test.ts` (changing the menu), `openapi.test.ts` (is the description true?), `config.test.ts` (settings), `models.test.ts` (what the database lets in), `program.test.ts` (starting and stopping), `outage.test.ts` (no database)

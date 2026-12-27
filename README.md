@@ -12,6 +12,7 @@ file with the decisions behind the code.
 | `cafe-1` | [Meera's café](./cafe), step 1: the menu, with list, search and filter (Express, Mongoose, TypeScript) | Mongoose (DB.11), REST API design (BE.04) |
 | `cafe-2` | [Meera's café](./cafe), step 2: Meera changes the menu, with a key (Zod, OpenAPI) | Validation (BE.05), API contracts (BE.06) |
 | `cafe-3` | [Meera's café](./cafe), step 3: signing up with a mailed link, logging in and out, forgotten passwords | Authentication (BE.08) |
+| `cafe-4` | [Meera's café](./cafe), step 4: customer, staff and manager, instead of the key | Authorization (BE.09) |
 
 The to-do app is finished. The café is growing step by step, and a blog comes after it.
 

@@ -2,9 +2,11 @@
 import type { Connection, Types } from 'mongoose';
 import type { Later } from '../later.ts';
 import { isTaken } from '../database.ts';
+import { createQueue } from '../queue.ts';
 import { mails, type SendMail } from './mails.ts';
 import { accountModels, type UserDoc } from './models.ts';
 import { hashPassword, isPassword } from './password.ts';
+import type { Role } from './roles.ts';
 import type { Login, NewAccount, User } from './schemas.ts';
 import { hashToken, newToken } from './token.ts';
 
@@ -31,24 +33,20 @@ export async function createAccounts({ connection, appUrl, sendMail, later }: Pa
   const { User, Session, Link } = accountModels(connection);
   await Promise.all([User.init(), Session.init(), Link.init()]);
   const write = mails(appUrl);
+  const oneByOne = createQueue();
   const nobody = await hashPassword(newToken()); // for comparing with, if there's no such account
 
   const stillValid = () => ({ expiresAt: { $gt: new Date() } }); // MongoDB clears away late, so we look ourselves
 
-  // One after the other, even if a hundred requests arrive at once. Otherwise, all of them would count before the first one has saved.
+  // One by one. Otherwise, a hundred requests at once would all count before the first one has saved.
   // Used-up links of an older version don't count: they'd keep the owner from getting a new one.
-  let turn: Promise<unknown> = Promise.resolve();
-  function makeLink(link: { purpose: 'signup' | 'reset'; email: string; user?: Types.ObjectId | undefined; version: number }) {
-    const made = turn.then(async () => {
-      const { purpose, email, version } = link;
-      if (await Link.countDocuments({ purpose, email, version, user: link.user ?? null, ...stillValid() }) >= OPEN_LINKS) return undefined;
-      const token = newToken();
-      await Link.create({ ...link, tokenHash: hashToken(token), expiresAt: new Date(Date.now() + LINK_LASTS) });
-      return token;
-    });
-    turn = made.catch(() => {}); // an error is for whoever asked, and not for the next one
-    return made;
-  }
+  const makeLink = (link: { purpose: 'signup' | 'reset'; email: string; user?: Types.ObjectId | undefined; version: number }) => oneByOne(async () => {
+    const { purpose, email, version } = link;
+    if (await Link.countDocuments({ purpose, email, version, user: link.user ?? null, ...stillValid() }) >= OPEN_LINKS) return undefined;
+    const token = newToken();
+    await Link.create({ ...link, tokenHash: hashToken(token), expiresAt: new Date(Date.now() + LINK_LASTS) });
+    return token;
+  });
 
   async function startSession(user: { _id: Types.ObjectId; version: number }) {
     const token = newToken();
@@ -137,9 +135,10 @@ export async function createAccounts({ connection, appUrl, sendMail, later }: Pa
   };
 }
 
-type FoundUser = Pick<UserDoc, 'name' | 'email' | 'version'> & { _id: unknown };
+type FoundUser = Pick<UserDoc, 'name' | 'email' | 'role' | 'version'> & { _id: unknown };
 
 // Field by field, so that nothing gets out by accident.
-function toUser({ _id, name, email }: { _id: unknown; name: string; email: string }): User {
-  return { id: String(_id), name, email };
+// Accounts from café 3 have no role yet: those are customers.
+function toUser({ _id, name, email, role }: { _id: unknown; name: string; email: string; role?: Role }): User {
+  return { id: String(_id), name, email, role: role ?? 'customer' };
 }
