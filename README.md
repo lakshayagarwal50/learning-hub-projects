@@ -8,8 +8,9 @@ file with the decisions behind the code.
 | `todo-1` | [To-do app](./todo), step 1: plain `node:http`, no packages, tasks in memory | HTTP server from scratch (NODE.09) |
 | `todo-2` | [To-do app](./todo), step 2: the tasks move into MongoDB | MongoDB (DB.10) |
 | `todo-3` | [To-do app](./todo), step 3: rebuilt with Express 5. Finished | Middleware (BE.03) |
+| `cafe-1` | [Meera's café](./cafe), step 1: the menu, with list, search and filter (Express, Mongoose, TypeScript) | Mongoose (DB.11), REST API design (BE.04) |
 
-The to-do app is finished. Next come a café and a blog.
+The to-do app is finished. The café is growing step by step, and a blog comes after it.
 
 ## Getting the version a lesson describes
 
@@ -27,6 +28,7 @@ npm test
 To see only what a step changed: `git diff todo-1 todo-2`.
 
 You need Node.js 26, and from `todo-2` on, a MongoDB. [`todo/README.md`](./todo/README.md) shows how to start one with Docker, or use Atlas.
+For the café, it's in [`cafe/README.md`](./cafe/README.md).
 
 ## Licence
 
