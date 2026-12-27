@@ -138,3 +138,6 @@ handler, and had the same weakness.
 **41. An independent review.** 441 odd requests were sent to to-do 2 and to-do 3, side by side. The most important find: a `URIError` or a `type` on an error
 of **our own** would have passed for a mistake of the visitor, with nothing in the log (now fixed, decision 38). The size limit wasn't tested without a
 `Content-Length`, and our list of differences was much too short. Left as it is: everything on that list. More code for requests that nobody sends isn't worth it.
+
+**42. A fix, found while building the café.** Text in an old encoding (Latin-1) that didn't say so was accepted, and `Café` was saved as `Caf�`. Express reads such bytes without complaining, and we had
+only looked at what the header says. Now a `TextDecoder` with `fatal: true` checks the bytes themselves.

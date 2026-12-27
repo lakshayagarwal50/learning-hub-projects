@@ -39,7 +39,7 @@ Every error is JSON in the same shape: `{ "error": { "code": "not_found", "messa
 |---|---|---|
 | unknown path, or no task with this id (`/tasks/99`, `/tasks/abc`, `/tasks/1.5`, `/tasks/`) | 404 | `not_found` |
 | the path exists, but not with this method | 405 | `method_not_allowed`, and an `Allow` header |
-| the body isn't declared as `application/json`, is compressed, or isn't in UTF-8 or another UTF encoding | 415 | `unsupported_media_type` |
+| the body isn't declared as `application/json`, is compressed, or isn't in UTF-8 (or another UTF encoding, if it says so) | 415 | `unsupported_media_type` |
 | the body is larger than 10 KB | 413 | `body_too_large` |
 | the body is empty, or isn't valid JSON | 400 | `invalid_json` |
 | the body isn't an object, or a field is missing, wrong or unknown | 400 | `invalid_task` |

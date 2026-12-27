@@ -69,6 +69,15 @@ test('the filter twice is an error, not a guess', async (t) => {
   }
 });
 
+test('text that says nothing about its encoding, and isn\'t UTF-8: 415, and nothing damaged is saved', async (t) => {
+  const { send } = await startApp(t);
+  const type = { 'Content-Type': 'application/json' };
+  const res = await send('POST', '/tasks', Buffer.from('{"title":"Caf\u00e9"}', 'latin1'), type);
+  assert.deepEqual([res.status, res.body.error.code], [415, 'unsupported_media_type']);
+  const wide = await send('POST', '/tasks', Buffer.from('{"title":"Caf\u00e9"}', 'utf16le'), { 'Content-Type': 'application/json; charset=utf-16le' });
+  assert.deepEqual([wide.status, wide.body.title], [201, 'Caf\u00e9']); // UTF-16 is still fine, if it says so
+});
+
 test('compressed bodies and foreign alphabets are refused', async (t) => {
   const { send } = await startApp(t);
   const zipped = await send('POST', '/tasks', gzipSync('{"title":"a"}'), { ...JSON_TYPE, 'Content-Encoding': 'gzip' });
