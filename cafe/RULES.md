@@ -6,6 +6,7 @@ What the app must do, written before the code. The tests in `test/` check them. 
 **Café 1** was the menu, only for reading. **Café 2** lets Meera change it: add a dish, change it, take it away. Everything that comes in is checked.
 And the API describes itself, in `/openapi.json`. **Café 3** gives people accounts: signing up, logging in and out, and a new password if
 the old one is forgotten. **Café 4** says who may do what: customers, staff and managers. The key is gone.
+**Café 5** is what it's all for: customers order ahead, pick their food up at the counter, and pay there. No delivery, no tables, no payments in the app.
 
 ## A dish
 
@@ -94,6 +95,9 @@ Everybody has exactly one role. Whoever signs up is a **customer**, and can't ch
 | read the menu (also without logging in) | yes | yes | yes |
 | mark a dish as sold out, or as back | | yes | yes |
 | everything else about the menu | | | yes |
+| order, see their own orders, and cancel them in time | yes | yes | yes |
+| see and handle all orders | | yes | yes |
+| set the opening hours, and let somebody order again | | | yes |
 | see and change who works here | | | yes |
 
 | Request (all only for managers) | Body | Does | Success |
@@ -104,6 +108,52 @@ Everybody has exactly one role. Whoever signs up is a **customer**, and can't ch
 | `DELETE /staff/:id` | | they're a customer again. The account stays | 204 |
 
 `role` is `staff` or `manager`. The very first manager signs up like everybody else, and is then made a manager on the café's computer: `npm run make-manager -- meera@example.com`.
+
+## Orders
+
+| Field | Type | Rules |
+|---|---|---|
+| `id` | text | made by MongoDB |
+| `status` | text | see below |
+| `items` | list | 1 to 20 different dishes, each with `dish` (its id), `name`, `priceInPaise` and `quantity` (1 to 20). Name and price are the ones **from the moment of ordering**, for ever |
+| `totalInPaise` | number | worked out by the café |
+| `note` | text | one line, up to 200 characters, may be empty |
+| `placedAt`, `readyAt` | date | set by the café. `readyAt` is `null` until the food is ready |
+| `customer` | object | `{ "name", "phone" }`. **Only in answers to staff and managers** |
+
+| Status | Means | Who sets it | From |
+|---|---|---|---|
+| `placed` | ordered, and nobody has looked at it yet | the customer | |
+| `cooking` | the kitchen has accepted it | staff | `placed` |
+| `ready` | waiting at the counter | staff | `cooking` |
+| `collected` | picked up and paid | staff | `ready`, `not_collected` |
+| `not_collected` | nobody came | staff, 30 minutes after `ready` at the earliest | `ready` |
+| `cancelled` | not wanted any more | the customer, from `placed`. Staff also later, if somebody calls | `placed`, `cooking`, `ready` |
+| `refused` | the kitchen can't do it | staff | `placed` |
+| `expired` | nobody accepted it within 15 minutes | the café itself | `placed` |
+
+`placed`, `cooking` and `ready` are **open**. Each customer has at most one open order.
+
+| Request | Who | Does | Success |
+|---|---|---|---|
+| `POST /orders` | logged in | orders. Needs an `Idempotency-Key` | 201, the order, and its address in `Location` |
+| `GET /orders` | logged in | the newest first: customers see their own, staff see all | 200, `{ "orders": […], "nextCursor": … }` |
+| `GET /orders/:id` | logged in | one order | 200 |
+| `PATCH /orders/:id` | logged in | `{ "status": … }`, as in the table above | 200, the order |
+| `GET /opening-hours` | everybody | the hours of each day, and whether orders are taken now (`openNow`) | 200 |
+| `PUT /opening-hours` | managers | sets the hours of all seven days | 200 |
+| `GET /blocked-customers` | managers | who can't order ahead any more, and how often they didn't come | 200, a list |
+| `DELETE /blocked-customers/:id` | managers | lets them order again | 204 |
+
+```json
+{ "items": [{ "dish": "6b30d89e22b980d0592e28c7", "quantity": 2 }], "totalInPaise": 5000, "phone": "98765 43210", "note": "No onions" }
+```
+
+`totalInPaise` is what the customer **has seen**. The café works it out itself, and only compares. `phone` has 7 to 15 digits, perhaps with a `+`, spaces or hyphens. `note` may be left out.
+
+`GET /orders` takes `status`, `limit` (1 to 100, otherwise 20) and `cursor`, the `nextCursor` of the page before. It's `null` on the last page.
+
+The opening hours look like this for each day from `monday` to `sunday`: `{ "opens": "09:00", "closes": "21:00" }`, or `null` for a day off. They're in the café's time zone (`TIME_ZONE`, otherwise `Asia/Kolkata`).
 
 ## When something's wrong
 
@@ -123,6 +173,16 @@ to blame, with one message for each: `{ "error": { "code": "invalid_dish", "mess
 | another dish has this name already | 409 | `name_taken` |
 | logged in, but this role may not do it | 403 | `not_allowed`. If only some fields are forbidden, they're in `fields` |
 | a manager wants to change their own role | 403 | `own_role` |
+| something in an order is missing, wrong or unknown | 400 | `invalid_order`, with `fields` (without them, if it isn't an object at all) |
+| no `Idempotency-Key`, or not 1 to 100 visible characters | 400 | `invalid_key` |
+| this key belongs to a different order of the same customer | 422 | `key_reused` |
+| there's an open order already | 409 | `open_order` |
+| a dish is sold out, or not on the menu (any more) | 409 | `dish_unavailable`, with one message for each dish in `fields` |
+| the total isn't what the customer has seen | 409 | `price_changed` |
+| the café is closed | 409 | `kitchen_closed` |
+| two orders weren't collected | 403 | `ordering_blocked` |
+| the order can't get to this status from where it is | 409 | `wrong_status` |
+| "not collected", but the food hasn't been ready for 30 minutes | 409 | `too_early` |
 | nobody with this address has an account | 404 | `no_account` |
 | this person works here already | 409 | `works_here` |
 | there's nobody with this id among the staff, but perhaps among the customers | 404 | `not_found` |
@@ -131,7 +191,7 @@ to blame, with one message for each: `{ "error": { "code": "invalid_dish", "mess
 | wrong password, or no such account | 401 | `wrong_login`, **the same for both** |
 | nobody is logged in, or not any more | 401 | `not_logged_in` |
 | the current password is wrong, when changing it | 403 | `wrong_password` |
-| a browser says that another website is behind a `POST`, `PATCH` or `DELETE` | 403 | `foreign_site` |
+| a browser says that another website is behind a `POST`, `PUT`, `PATCH` or `DELETE` | 403 | `foreign_site` |
 | the database can't be reached, doesn't answer in time, or is just shutting down | 503 | `database_unavailable`, usually within 10 seconds |
 | a bug in our own code | 500 | `internal_error`. Details go to the log, never to the visitor |
 
@@ -199,7 +259,7 @@ What isn't proper HTTP at all (a broken first line, headers that are far too lar
 43. `é` can be typed in two ways that look the same. In a password, both are the same, too.
 44. Answers about a user aren't kept in any cache.
 45. Another website can't log anybody in or out, or change anything. The browser tells us where a request comes from (`Sec-Fetch-Site`, or `Origin`). Programs such as curl send neither, and are let through:
-    they don't have anybody else's cookie. This is checked before the address and the method: a foreign `PUT` gets a 403, not a 405.
+    they don't have anybody else's cookie. This is checked before the address and the method: a foreign `PUT /dishes` gets a 403, not a 405.
 46. If the mail can't be sent, the visitor doesn't notice, but the log does. When the program stops, mails that are on their way are finished first.
 47. A logged-in customer can't change the menu. That needs a role (café 4).
 48. `APP_URL` must begin with `https://`. Only `localhost` and `127.0.0.1` may do without.
@@ -219,6 +279,28 @@ What isn't proper HTTP at all (a broken first line, headers that are far too lar
 57. Each successful change to the menu or the staff is one line in the log: role and id, what they did to which id, and the new role. No names, and no prices.
     It's written as soon as the change is saved, even if nobody waits for the answer any more.
 58. If the last manager can't get in any more, `npm run make-manager` helps. It ends their sessions like every new role, but sends no mail and writes no line in the log: whoever runs it sees the result.
+
+### Orders
+
+59. A price or a name changes after somebody has ordered, or the dish is taken away: the order stays as it was.
+60. The price changes while the customer is still reading the menu: 409 `price_changed`, and nothing is ordered. Nobody pays more than they've seen, and nobody can choose a price. If only the name or the description changes, the order is taken: the answer has the name in it, and it can still be cancelled.
+61. The same order arrives twice, with the same key, even at the same moment: there's one order, and both get it, with a 201. That's also true if the café has closed or a dish has run out in between. A late retry shows the order as it is by then.
+62. The same key with something else in the order: 422. The keys of different customers have nothing to do with each other.
+63. Two different orders of one customer at the same moment: one is saved, and the other one gets `open_order`. The database makes sure of that.
+64. Each status can only follow certain others. If the kitchen accepts while the customer cancels, one of them is faster, and the other one gets `wrong_status`. Never both.
+65. If somebody sets a status that they may set, and the order has it already, nothing changes, and it's a 200. So a double click is harmless.
+66. An order that nobody has accepted for 15 minutes is expired from that very moment on, for everybody, even if nobody had asked in between.
+67. Somebody else's order, and one that doesn't exist: the same 404. A customer who wants to set a status that only staff can set gets `not_allowed`, whatever the order.
+68. Staff can order, too. As their own customers, they may cancel, and as staff, they may do the rest.
+69. The phone number is only in answers to staff and managers. It isn't in the log, and customers don't get it back either.
+70. "Not collected" can be corrected to `collected`, if the customer comes after all. Then it doesn't count any more.
+71. After two orders that weren't collected, a customer can't order ahead, not even with an order that arrives at that very moment. They can still log in, and see their orders. Once a manager allows it again, they start from zero.
+72. The café is open from the minute of `opens` to the minute before `closes`. Until a manager has set the hours, it's closed. Hours past midnight aren't possible.
+73. Orders that are open when the café closes can still be cooked, collected and cancelled.
+74. A cursor is a closed envelope. One that can't be read is a 400 `invalid_filter`, and never an error of ours. New orders don't move the pages.
+75. Each new order and each new status is one line in the log, like the changes to the menu. An order that expires isn't: nobody did that. If the database's answer gets lost, a line can be missing: the change is there, but we didn't hear about it.
+
+These rules make ghost orders rare, and not impossible. Anybody with two mail addresses can order twice. In a small town, that's good enough.
 
 Still missing, on purpose, until café 7: a limit on how often somebody may try to log in, and a list of stolen passwords. Until then, the program should stay on your own computer (`HOST`).
 

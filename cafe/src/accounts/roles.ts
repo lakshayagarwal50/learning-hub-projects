@@ -4,8 +4,8 @@ export type Role = (typeof ROLES)[number];
 
 const MAY = {
   customer: [],
-  staff: ['mark sold out'],
-  manager: ['mark sold out', 'change the menu', 'manage staff'],
+  staff: ['mark sold out', 'handle orders'],
+  manager: ['mark sold out', 'handle orders', 'change the menu', 'manage staff', 'set the hours', 'unblock customers'],
 } as const satisfies Record<Role, readonly string[]>;
 
 export type Permission = (typeof MAY)[Role][number];

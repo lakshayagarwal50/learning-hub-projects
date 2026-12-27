@@ -8,6 +8,7 @@ The API of a small café, which grows step by step. Built with Express, Mongoose
 | Café 2 | changing the menu: every input is checked, and the API describes itself | `cafe-2` |
 | Café 3 | accounts: signing up, logging in and out, a new password | `cafe-3` |
 | Café 4 | roles: customer, staff and manager. The menu key is gone | `cafe-4` |
+| Café 5 | ordering ahead, the life of an order, opening hours | `cafe-5` |
 
 ## Start
 
@@ -81,6 +82,23 @@ curl localhost:3000/openapi.json
 docker exec cafe-mongo mongosh --quiet cafe --eval "db.dropDatabase()"
 ```
 
+### Orders
+
+The café is closed until a manager has set the hours. As Meera (Monday off, just as an example):
+
+```sh
+DAY='{ "opens": "09:00", "closes": "21:00" }'
+curl -b jar.txt -X PUT localhost:3000/opening-hours --json "{ \"monday\": null, \"tuesday\": $DAY, \"wednesday\": $DAY, \"thursday\": $DAY, \"friday\": $DAY, \"saturday\": $DAY, \"sunday\": $DAY }"
+```
+
+Then anybody who's logged in can order. Take the id and the price of a dish from `GET /dishes`:
+
+```sh
+curl -b jar.txt localhost:3000/orders -H 'Idempotency-Key: my-first-order' \
+  --json '{ "items": [{ "dish": "<id>", "quantity": 2 }], "totalInPaise": 5000, "phone": "98765 43210" }'
+curl -b jar.txt -X PATCH localhost:3000/orders/<id> --json '{ "status": "cancelled" }'
+```
+
 ## Using Atlas instead of Docker
 
 The code stays the same. Only the address in `.env` changes:
@@ -99,4 +117,6 @@ The code stays the same. Only the address in `.env` changes:
   `sample.ts` (Meera's menu)
 - `src/accounts/`: `routes.ts` (addresses), `accounts.ts` (what happens), `schemas.ts`, `models.ts`, `password.ts` (the slow hash), `token.ts` (for cookies and links), `cookie.ts`, `mails.ts`, `roles.ts` (who may do what), `guards.ts` (asks that at the door)
 - `src/staff/`: who works here. `routes.ts`, `staff.ts`, `schemas.ts`
-- `test/`: `accounts.test.ts` (accounts), `staff.test.ts` (roles), `menu.test.ts` (what visitors see), `changes.test.ts` (changing the menu), `openapi.test.ts` (is the description true?), `config.test.ts` (settings), `models.test.ts` (what the database lets in), `program.test.ts` (starting and stopping), `outage.test.ts` (no database)
+- `src/hours/`: when orders are taken
+- `src/orders/`: `status.ts` (the life of an order, in one table), `orders.ts` (what happens), `cursor.ts` (the bookmark between pages), `routes.ts`, `schemas.ts`, `models.ts`
+- `test/`: `orders.test.ts` (ordering), `accounts.test.ts` (accounts), `staff.test.ts` (roles), `menu.test.ts` (what visitors see), `changes.test.ts` (changing the menu), `openapi.test.ts` (is the description true?), `config.test.ts` (settings), `models.test.ts` (what the database lets in), `program.test.ts` (starting and stopping), `outage.test.ts` (no database)

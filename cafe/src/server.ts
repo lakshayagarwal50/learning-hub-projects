@@ -6,8 +6,10 @@ import { printMail } from './accounts/mails.ts';
 import { createApp } from './app.ts';
 import { readConfig, type Config } from './config.ts';
 import { connect, explain } from './database.ts';
+import { createHours } from './hours/hours.ts';
 import { createLater } from './later.ts';
 import { createMenuStore } from './menu/store.ts';
+import { createOrders } from './orders/orders.ts';
 import { createStaff } from './staff/staff.ts';
 
 let config: Config;
@@ -37,7 +39,14 @@ const accounts = await createAccounts({ connection, appUrl, sendMail: printMail,
 
 const staff = createStaff({ connection, appUrl, sendMail: printMail, later });
 
-const app = createApp({ menu, accounts, staff, appUrl });
+const now = () => new Date();
+const hours = createHours({ connection, timeZone: config.TIME_ZONE, now });
+const orders = await createOrders({ connection, hours, now }).catch((err: unknown) => {
+  console.error(`Can't prepare the orders: ${explain(err)}`);
+  process.exit(1);
+});
+
+const app = createApp({ menu, accounts, staff, hours, orders, appUrl });
 let closing = false;
 
 const server = http.createServer((req, res) => {

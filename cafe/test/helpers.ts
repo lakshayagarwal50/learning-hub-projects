@@ -16,9 +16,11 @@ import type { User } from '../src/accounts/schemas.ts';
 import { hashToken } from '../src/accounts/token.ts';
 import { createApp } from '../src/app.ts';
 import { connect } from '../src/database.ts';
+import { createHours, type Hours } from '../src/hours/hours.ts';
 import { createLater } from '../src/later.ts';
 import { menuModels } from '../src/menu/models.ts';
 import { createMenuStore, type MenuStore } from '../src/menu/store.ts';
+import { createOrders, type Orders } from '../src/orders/orders.ts';
 import { createStaff, type Staff } from '../src/staff/staff.ts';
 
 // Tests never touch your real menu: each one gets a database of its own, and removes it afterwards.
@@ -66,10 +68,10 @@ const PEOPLE: Record<string, User> = {
 const knownPeople = (): Accounts => ({ ...brokenAccounts(new Error('no accounts here')), whoHas: async (token) => PEOPLE[token] });
 
 // A real server on a free port, for one test.
-export async function serve(t: TestContext, { menu = brokenMenu(new Error('no menu here')), accounts = knownPeople(), staff = brokenStaff(new Error('no staff here')), appUrl = 'http://localhost:3000' }: { menu?: MenuStore; accounts?: Accounts; staff?: Staff; appUrl?: string }) {
+export async function serve(t: TestContext, { hours = brokenHours(new Error('no hours here')), orders = brokenOrders(new Error('no orders here')), menu = brokenMenu(new Error('no menu here')), accounts = knownPeople(), staff = brokenStaff(new Error('no staff here')), appUrl = 'http://localhost:3000' }: { hours?: Hours; orders?: Orders; menu?: MenuStore; accounts?: Accounts; staff?: Staff; appUrl?: string }) {
   const errors: unknown[] = [];
   const changes: string[] = []; // the log of who has changed what
-  const server = http.createServer(createApp({ menu, accounts, staff, appUrl, logError: (err) => errors.push(err), logChange: (line) => changes.push(line) }));
+  const server = http.createServer(createApp({ menu, accounts, staff, hours, orders, appUrl, logError: (err) => errors.push(err), logChange: (line) => changes.push(line) }));
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => {
@@ -99,14 +101,14 @@ export function sender(port: number) {
 }
 
 // A visitor with a slow line: the headers and the first letter of the body arrive now, and the rest when we say so.
-export async function slowSender(port: number, path: string, method: string, body: unknown, session: string) {
+export async function slowSender(port: number, path: string, method: string, body: unknown, session: string, more: string[] = []) {
   const text = JSON.stringify(body);
   const socket = net.connect(port, '127.0.0.1');
   let answer = '';
   socket.on('data', (chunk) => { answer += chunk; });
   socket.on('error', () => {});
   await once(socket, 'connect');
-  const headers = [`${method} ${path} HTTP/1.1`, 'Host: localhost', 'Connection: close', `Cookie: session=${session}`, 'Content-Type: application/json', `Content-Length: ${text.length}`];
+  const headers = [`${method} ${path} HTTP/1.1`, 'Host: localhost', 'Connection: close', `Cookie: session=${session}`, 'Content-Type: application/json', `Content-Length: ${text.length}`, ...more];
   socket.write(`${headers.join('\r\n')}\r\n\r\n${text[0]}`);
   return {
     async finish() {
@@ -129,7 +131,11 @@ export async function startAccounts(t: TestContext, { appUrl = 'http://localhost
   const parts = { connection, appUrl, later, sendMail: async (mail: Mail) => { await sendMail(mail); mails.push(mail); } };
   const accounts = await createAccounts(parts);
   const staff = createStaff(parts);
-  const server = await serve(t, { accounts, staff, menu: await createMenuStore(connection), appUrl });
+  const clock = { now: new Date('2026-12-28T06:30:00Z') }; // a Monday, 12:00 in India. Tests may move it
+  const now = () => new Date(clock.now);
+  const hours = createHours({ connection, timeZone: 'Asia/Kolkata', now });
+  const orders = await createOrders({ connection, hours, now });
+  const server = await serve(t, { accounts, staff, hours, orders, menu: await createMenuStore(connection), appUrl });
 
   // The token from the newest mail
   async function mailed() {
@@ -151,7 +157,7 @@ export async function startAccounts(t: TestContext, { appUrl = 'http://localhost
     person.jar.cookie = `session=${token}`;
     return Object.assign(person, { id: String(user._id), email: user.email });
   }
-  return { ...server, dishes, ...models, hire, accounts, staff, connection, mails, mailErrors, finished, mailed, signUp, browser: () => browser(server.port) };
+  return { ...server, dishes, clock, hours, orders, ...models, hire, accounts, staff, connection, mails, mailErrors, finished, mailed, signUp, browser: () => browser(server.port) };
 }
 
 export const ASHA = { name: 'Asha', email: 'asha@example.com', password: 'chai with ginger please' };
@@ -175,6 +181,7 @@ export function browser(port: number) {
     get: (path: string, headers?: Record<string, string>) => ask('GET', path, undefined, headers),
     post: (path: string, body?: unknown, headers?: Record<string, string>) => ask('POST', path, body, headers),
     patch: (path: string, body?: unknown, headers?: Record<string, string>) => ask('PATCH', path, body, headers),
+    put: (path: string, body?: unknown, headers?: Record<string, string>) => ask('PUT', path, body, headers),
     delete: (path: string, headers?: Record<string, string>) => ask('DELETE', path, undefined, headers),
     logIn: (email = ASHA.email, password = ASHA.password) => ask('POST', '/login', { email, password }),
   };
@@ -189,6 +196,19 @@ export function brokenStaff(problem: unknown): Staff {
   const broken = async () => { throw problem; };
   return { list: broken, add: broken, change: broken, remove: broken };
 }
+
+export function brokenHours(problem: unknown): Hours {
+  const broken = async () => { throw problem; };
+  return { get: broken, set: broken };
+}
+
+export function brokenOrders(problem: unknown): Orders {
+  const broken = async () => { throw problem; };
+  return { place: broken, list: broken, get: broken, change: broken, blocked: broken, unblock: broken };
+}
+
+export const everyDay = (hours: { opens: string; closes: string } | null) =>
+  Object.fromEntries(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'].map((day) => [day, hours]));
 
 // A menu in which everything goes wrong in the same way.
 export function brokenMenu(problem: unknown): MenuStore {

@@ -2,7 +2,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { apiDescription } from '../src/openapi.ts';
-import { ASHA, fill, MANAGER, startAccounts } from './helpers.ts';
+import { ASHA, everyDay, fill, MANAGER, startAccounts } from './helpers.ts';
 
 // The café with a menu and with Asha and Meera, who are logged in
 async function startCafe(t: TestContext) {
@@ -12,6 +12,7 @@ async function startCafe(t: TestContext) {
   const asha = cafe.browser();
   await asha.logIn();
   const meera = await cafe.hire('manager', 'meera', MANAGER); // whom send() uses
+  await cafe.hours.set(everyDay({ opens: '09:00', closes: '21:00' }) as any);
   return { ...cafe, dishes, user, asha, meera };
 }
 
@@ -33,7 +34,7 @@ test('it lists exactly the methods that the server allows', async (t) => {
   const { send, dishes } = await startCafe(t);
   for (const path of Object.keys(apiDescription.paths)) {
     const described = operations.filter((op) => op.path === path).map((op) => op.method);
-    const res = await send(path.replace('{id}', String(dishes[0]!._id)), 'PUT'); // nowhere allowed
+    const res = await send(path.replace('{id}', String(dishes[0]!._id)), 'REPORT'); // nowhere allowed
     assert.deepEqual(res.headers.get('allow')!.split(', ').filter((method) => method !== 'HEAD').sort(), described.sort(), path);
   }
 });
@@ -49,7 +50,10 @@ test('it says which requests need a login', async (t) => {
 });
 
 test('every status that is described can really happen, and the other way round', async (t) => {
-  const { send, port, dishes, asha, meera, user, browser, mailed } = await startCafe(t);
+  const { send, port, dishes, asha, meera, user, browser, mailed, hire, clock } = await startCafe(t);
+  const lata = await hire('customer', 'lata');
+  const order = (more: object = {}, headers: Record<string, string> = {}) => lata.post('/orders', { items: [{ dish: String(dishes[0]!._id), quantity: 1 }], totalInPaise: 1500, phone: '1234567', ...more }, { 'idempotency-key': 'k', ...headers });
+  const myOrder = async () => `/orders/${(await lata.get('/orders')).body.orders[0].id}`;
   const [first, second] = dishes.map((dish) => `/dishes/${dish._id}`);
   const idli = { name: 'Idli', priceInPaise: 4000, vegetarian: true, category: 'snacks' };
   const big = { name: 'x'.repeat(11_000) };
@@ -83,6 +87,23 @@ test('every status that is described can really happen, and the other way round'
     finishReset: [async () => asha.post('/password-reset/finish', { token: await mailed(), password: ASHA.password }), ...bad('/password-reset/finish')],
     logOutEverywhere: [async () => { await asha.logIn(); return asha.delete('/me/sessions'); }, () => browser().delete('/me/sessions'), () => asha.delete('/me/sessions', foreign)],
     logOut: [async () => { await asha.logIn(); return asha.post('/logout'); }, () => asha.post('/logout', undefined, foreign)],
+    getOpeningHours: [() => send('/opening-hours')],
+    setOpeningHours: [() => meera.put('/opening-hours', everyDay({ opens: '09:00', closes: '21:00' })), () => meera.put('/opening-hours', {}), () => meera.put('/opening-hours', big), () => text('/opening-hours', 'PUT'), () => browser().put('/opening-hours'), () => lata.put('/opening-hours')],
+    placeOrder: [async () => { await send(first!, 'PATCH', { soldOut: false }); return order(); }, () => order({ note: 'x' }), () => order({}, { 'idempotency-key': 'k2' }), () => order({ phone: 1 }), () => order({}, foreign), () => lata.post('/orders', big), () => text('/orders', 'POST'), () => browser().post('/orders')],
+    listOrders: [() => lata.get('/orders'), () => lata.get('/orders?x=1'), () => browser().get('/orders')],
+    getOrder: [async () => lata.get(await myOrder()), () => lata.get('/orders/x'), () => lata.get('/orders/%E0%A4%A'), () => browser().get('/orders/x')],
+    changeOrder: [async () => lata.patch(await myOrder(), { status: 'cancelled' }), async () => meera.patch(await myOrder(), { status: 'ready' }), async () => lata.patch(await myOrder(), { status: 'ready' }), () => lata.patch('/orders/x', { status: 'cancelled' }),
+      () => lata.patch('/orders/x', {}), () => lata.patch('/orders/x', big), () => text('/orders/x', 'PATCH'), () => browser().patch('/orders/x')],
+    listBlockedCustomers: [() => meera.get('/blocked-customers'), () => lata.get('/blocked-customers'), () => browser().get('/blocked-customers')],
+    unblockCustomer: [async () => {
+      for (const key of ['a', 'b']) {
+        const { id } = (await order({}, { 'idempotency-key': key })).body;
+        for (const status of ['cooking', 'ready']) await meera.patch(`/orders/${id}`, { status });
+        clock.now = new Date(clock.now.getTime() + 30 * 60_000);
+        await meera.patch(`/orders/${id}`, { status: 'not_collected' });
+      }
+      return meera.delete(`/blocked-customers/${lata.id}`);
+    }, () => meera.delete('/blocked-customers/x'), () => meera.delete('/blocked-customers/%E0%A4%A'), () => lata.delete('/blocked-customers/x'), () => browser().delete('/blocked-customers/x')],
     health: [() => send('/health')],
     describeApi: [() => send('/openapi.json')],
   };
@@ -112,6 +133,12 @@ test('real answers have exactly the described fields', async (t) => {
   const idli = { name: 'Idli', priceInPaise: 4000, vegetarian: true, category: 'snacks' };
   has((await send('/dishes', 'POST', idli)).body, 'Dish');
   has((await send(`/dishes/${dishes[0]!._id}`, 'PATCH', { soldOut: true })).body, 'Dish');
+  has((await send('/opening-hours')).body, 'OpeningHours');
+  const placed = (await asha.post('/orders', { items: [{ dish: String(dishes[1]!._id), quantity: 1 }], totalInPaise: 2500, phone: '1234567' }, { 'idempotency-key': 'k' })).body;
+  has({ ...placed, customer: 0 }, 'Order'); // the customer isn't told their own number
+  has((await meera.get(`/orders/${placed.id}`)).body, 'Order');
+  has((await meera.get('/orders')).body, 'OrderPage');
+  assert.deepEqual(Object.keys(placed.items[0]).sort(), Object.keys(schemas.Order.properties.items.items.properties).sort());
   const { error } = (await send('/dishes', 'POST', {})).body;
   assert.deepEqual(Object.keys(error).sort(), Object.keys(schemas.Error.properties.error.properties).sort());
 });
@@ -129,5 +156,15 @@ test('fields, limits and filters are the ones in the rules', () => {
   assert.doesNotMatch(JSON.stringify(schemas.DishChange), /default/); // a change has no defaults
   assert.ok(schemas.Dish.properties.category.anyOf.some((kind: any) => kind.type === 'null')); // its category may be gone
   assert.equal(schemas.Dish.additionalProperties, undefined); // there's room for new fields
+  const { items, note } = schemas.NewOrder.properties;
+  const { dish, quantity } = items.items.properties;
+  assert.deepEqual([items.minItems, items.maxItems, quantity.minimum, quantity.maximum, note.maxLength, dish.type], [1, 20, 1, 20, 200, 'string']);
+  assert.deepEqual(schemas.NewOrder.required, ['items', 'totalInPaise', 'phone']);
+  assert.ok(!schemas.Order.required.includes('customer'));
+  assert.deepEqual(schemas.StatusChange.properties.status.enum, ['cooking', 'ready', 'collected', 'not_collected', 'cancelled', 'refused']);
+  assert.deepEqual(apiDescription.paths['/orders'].get.parameters.map((filter) => filter.name), ['status', 'limit', 'cursor']);
+  assert.equal((apiDescription.paths['/orders'].get.parameters[1]!.schema as any).default, '20');
+  const [key] = (apiDescription.paths['/orders'].post as any).parameters;
+  assert.deepEqual([key.name, key.schema.maxLength, new RegExp(key.schema.pattern).test('two words')], ['Idempotency-Key', 100, false]);
   assert.deepEqual(apiDescription.paths['/dishes'].get.parameters.map((filter) => filter.name), ['vegetarian', 'soldOut', 'category', 'search']);
 });

@@ -1,6 +1,6 @@
 {
   "name": "cafe",
-  "version": "4.0.0",
+  "version": "5.0.0",
   "private": true,
   "description": "Café 4: Meera's café with a menu, accounts and roles, as an HTTP API. Express, Mongoose, Zod and TypeScript.",
   "type": "module",

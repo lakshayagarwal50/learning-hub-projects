@@ -3,10 +3,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { text } from 'node:stream/consumers';
+import type { Connection } from 'mongoose';
 import { cable } from './cable.ts';
 import { accountModels } from '../src/accounts/models.ts';
 import { hashPassword } from '../src/accounts/password.ts';
-import { ASHA, browser, fill, freshDatabase, onAtlas, portOf, sender, start } from './helpers.ts';
+import { ASHA, browser, everyDay, fill, freshDatabase, onAtlas, portOf, sender, start } from './helpers.ts';
+
+const User = async (connection: Connection, email: string) => accountModels(connection).User.create({ name: 'Asha', email, passwordHash: await hashPassword(ASHA.password) });
 
 async function ended(child: ReturnType<typeof start>) {
   const [out, err, [code]] = await Promise.all([text(child.stdout), text(child.stderr), once(child, 'exit')]);
@@ -75,6 +78,29 @@ test('the first manager is made on the command line, and the program writes down
   await User.create({ name: 'Ravi', email: 'ravi@cafe.example', passwordHash: 'x' });
   assert.equal((await meera.post('/staff', { email: 'ravi@cafe.example', role: 'staff' })).status, 201);
   while (!/Mail to ravi@cafe\.example[^]*http:\/\/localhost:3000\/login/.test(said)) await once(child.stdout, 'data');
+});
+
+test('the café has its own clock: it goes on, and it hangs in the right time zone', async (t) => {
+  const { connection, url: MONGODB_URL } = freshDatabase(t);
+  const hourIn = (zone: string) => Temporal.Now.plainTimeISO(zone).hour;
+  const TIME_ZONE = ['Pacific/Kiritimati', 'Asia/Tokyo'].find((zone) => hourIn(zone) < 22)!; // far away from UTC, and not close to midnight
+  const text = (hour: number) => `${String(hour).padStart(2, '0')}:00`;
+  const week = everyDay({ opens: text(Math.max(0, hourIn(TIME_ZONE) - 1)), closes: text(hourIn(TIME_ZONE) + 2) });
+  await connection.collection<any>('settings').insertOne({ _id: 'hours', week });
+  await User(connection, 'asha@cafe.example');
+  const port = await portOf(start(t, { PORT: '0', MONGODB_URL, TIME_ZONE }));
+  const asha = browser(port);
+  const { id } = (await asha.logIn('asha@cafe.example')).body;
+  assert.equal((await asha.get('/opening-hours')).body.openNow, true);
+
+  // In a second, this one will have been waiting for 15 minutes
+  const { insertedId } = await connection.collection('orders').insertOne({
+    customer: new connection.base.Types.ObjectId(String(id)), customerName: 'asha', phone: '1234567', key: 'k', status: 'placed', items: [], totalInPaise: 1, note: '',
+    placedAt: new Date(Date.now() - 15 * 60_000 + 1000), readyAt: null, forgiven: false,
+  });
+  assert.equal((await asha.get(`/orders/${insertedId}`)).body.status, 'placed');
+  await new Promise((done) => setTimeout(done, 1100));
+  assert.equal((await asha.get(`/orders/${insertedId}`)).body.status, 'expired');
 });
 
 test('no database at the start: ends with 1, and does not show the password', async (t) => {

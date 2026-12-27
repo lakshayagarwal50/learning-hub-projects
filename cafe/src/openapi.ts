@@ -1,6 +1,8 @@
 // The API's description of itself, for programs. The fields and limits come from the schemas that check the input.
 import { z } from 'zod';
 import { emailOnly, login, newAccount, passwordChange, reset, user } from './accounts/schemas.ts';
+import { openingHours, week } from './hours/schemas.ts';
+import { blockedCustomer, idempotencyKey, newOrder, order, orderFilter, orderPage, statusChange } from './orders/schemas.ts';
 import { colleague, newColleague, roleChange } from './staff/schemas.ts';
 import { category, dish, dishChange, dishFilter, newDish } from './menu/schemas.ts';
 
@@ -30,22 +32,23 @@ const ROLE = { ...LOGIN, 403: 'not_allowed, foreign_site' }; // logged in, and w
 const needsLogin = { security: [{ session: [] }] };
 const setsCookie = { headers: header('Set-Cookie', 'The session') };
 // All of these take a JSON body, and can go wrong in the same ways.
-const withBody = (name: string, texts: Record<number, string> = {}) => ({
+const withBody = (name: string, texts: Record<number, string> = {}, success: object = {}) => ({
   requestBody: { required: true, content: json(ref(name)) },
-  responses: problems({ 400: 'invalid_input, invalid_json', 403: 'foreign_site', 413: BAD_BODY[413], 415: BAD_BODY[415], ...OUR_SIDE, ...texts }),
+  responses: { ...success, ...problems({ 400: 'invalid_input, invalid_json', 403: 'foreign_site', 413: BAD_BODY[413], 415: BAD_BODY[415], ...OUR_SIDE, ...texts }) },
 });
 const post = (operationId: string, summary: string, { responses, ...more }: ReturnType<typeof withBody>, success: object, extra: object = {}) =>
   ({ post: { summary, operationId, ...extra, ...more, responses: { ...success, ...responses } } });
 const id = { name: 'id', in: 'path', required: true, schema: { type: 'string' } };
-const filters = Object.entries(describe(dishFilter).properties ?? {}).map(([name, schema]) => ({ name, in: 'query', schema }));
+const query = (filter: z.ZodType) => Object.entries(describe(filter).properties ?? {}).map(([name, schema]) => ({ name, in: 'query', schema }));
+const keyHeader = { name: 'Idempotency-Key', in: 'header', required: true, description: 'A new random text for each order. The same one again means: the same order', schema: describe(idempotencyKey) };
 
 export const apiDescription = {
   openapi: '3.1.1',
-  info: { title: "Meera's café", version: '4.0.0', description: 'The menu, accounts, and who works here. Every error has a code. Any change can be refused with 403 foreign_site, if another website is behind it.' },
+  info: { title: "Meera's café", version: '5.0.0', description: 'The menu, accounts, who works here, and orders. Every error has a code. Any change can be refused with 403 foreign_site, if another website is behind it.' },
   paths: {
     '/dishes': {
       get: {
-        summary: 'The menu, by category and name', operationId: 'listDishes', parameters: filters,
+        summary: 'The menu, by category and name', operationId: 'listDishes', parameters: query(dishFilter),
         responses: { 200: answer('The dishes that fit all filters', list('Dish')), ...problems({ 400: 'invalid_filter', ...OUR_SIDE }) },
       },
       post: {
@@ -127,6 +130,46 @@ export const apiDescription = {
         responses: { 204: { description: 'Gone' }, ...problems({ ...ROLE, 400: 'invalid_url', 403: 'not_allowed, own_role, foreign_site', 404: 'not_found', ...OUR_SIDE }) },
       },
     },
+    '/orders': {
+      get: {
+        summary: 'Orders, the newest first. Customers see their own, staff see all', operationId: 'listOrders', ...needsLogin, parameters: query(orderFilter),
+        responses: { 200: answer('One page', ref('OrderPage')), ...problems({ ...LOGIN, 400: 'invalid_filter', ...OUR_SIDE }) },
+      },
+      ...post('placeOrder', 'Order ahead', withBody('NewOrder', {
+        ...LOGIN, 400: 'invalid_order, invalid_key, invalid_json', 403: 'ordering_blocked, foreign_site', 409: 'open_order, dish_unavailable, price_changed, kitchen_closed', 422: 'key_reused',
+      }), { 201: { ...answer('The order. The same one again for a retry', ref('Order')), headers: header('Location', 'Its address') } }, { ...needsLogin, parameters: [keyHeader] }),
+    },
+    '/orders/{id}': {
+      parameters: [id],
+      get: {
+        summary: 'One order', operationId: 'getOrder', ...needsLogin,
+        responses: { 200: answer('The order', ref('Order')), ...problems({ ...LOGIN, 400: 'invalid_url', 404: 'not_found', ...OUR_SIDE }) },
+      },
+      patch: {
+        summary: 'The next status. Customers: only cancelled, as long as it is placed', operationId: 'changeOrder', ...needsLogin,
+        ...withBody('StatusChange', { ...ROLE, 400: 'invalid_order, invalid_json, invalid_url', 404: 'not_found', 409: 'wrong_status, too_early' }, { 200: answer('The order', ref('Order')) }),
+      },
+    },
+    '/opening-hours': {
+      get: { summary: 'When orders are taken', operationId: 'getOpeningHours', responses: { 200: answer('The week, and whether it is open now', ref('OpeningHours')), ...problems(OUR_SIDE) } },
+      put: {
+        summary: 'Set the whole week (managers)', operationId: 'setOpeningHours', ...needsLogin,
+        ...withBody('Week', ROLE, { 200: answer('The week, and whether it is open now', ref('OpeningHours')) }),
+      },
+    },
+    '/blocked-customers': {
+      get: {
+        summary: 'Who cannot order ahead any more (managers)', operationId: 'listBlockedCustomers', ...needsLogin,
+        responses: { 200: answer('By name', list('BlockedCustomer')), ...problems({ ...LOGIN, 403: 'not_allowed', ...OUR_SIDE }) },
+      },
+    },
+    '/blocked-customers/{id}': {
+      parameters: [id],
+      delete: {
+        summary: 'Let them order again (managers)', operationId: 'unblockCustomer', ...needsLogin,
+        responses: { 204: { description: 'Done' }, ...problems({ ...ROLE, 400: 'invalid_url', 404: 'not_found', ...OUR_SIDE }) },
+      },
+    },
     '/health': {
       get: {
         summary: 'Is the server alive?', operationId: 'health',
@@ -142,6 +185,8 @@ export const apiDescription = {
       Dish: describe(dish), NewDish: describe(newDish), DishChange: { ...describe(dishChange), minProperties: 1 },
       User: describe(user), EmailOnly: describe(emailOnly), NewAccount: describe(newAccount), Reset: describe(reset), Login: describe(login), PasswordChange: describe(passwordChange),
       Colleague: describe(colleague), NewColleague: describe(newColleague), RoleChange: describe(roleChange),
+      Order: describe(order), OrderPage: describe(orderPage), NewOrder: describe(newOrder), StatusChange: describe(statusChange),
+      Week: describe(week), OpeningHours: describe(openingHours), BlockedCustomer: describe(blockedCustomer),
       Category: describe(category), Error: describe(error),
     },
     securitySchemes: { session: { type: 'apiKey', in: 'cookie', name: '__Host-session', description: 'On localhost, without https, it is only called session' } },

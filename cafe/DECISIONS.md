@@ -190,3 +190,45 @@ Asking for the password again would be the next step, if the café were a bank.
 
 **63. 428 deliberate faults, all noticed in the end.** At first, about ten weren't. The best one: without the queue for links, a hundred requests at the same moment still got only three mails, because HTTP had pulled them apart.
 Now the test calls the function itself. Not counted: faults that change nothing, such as comparing an address in capital letters. The model turns it into small letters anyway.
+
+## Café 5
+
+**64. An order is a receipt.** Name and price are copied into it. Rejected: only the dish's id, with the price looked up later. Then every price change would rewrite the past, and a dish that's gone would leave a hole.
+
+**65. The customer sends the total they've seen, and we only compare it.** Believing it would let anybody choose a price. Leaving it out would mean that somebody sees 25 on the page, and pays 30 at the counter.
+
+**66. "One open order each" is a unique index,** over the open ones only (a partial index). Rejected: looking first, and then saving. Two requests at the same moment would both find nothing.
+
+**67. An `Idempotency-Key`, kept in the order itself.** It's looked up before anything else: a retry gets its order, even if the café has closed in the meantime. There's no separate list of keys to be tidied up.
+
+**68. One table for the statuses** (`status.ts`): from where, to where, and who. The condition goes into the update, so looking and changing are one step. For café 5, `cooking` means "accepted by the kitchen": a separate status for that would be one more click for Ravi, and tell nobody anything new.
+
+**69. No timer for expired orders.** Before anybody looks at orders, the old ones are set to `expired`, in one update. Nobody can tell the difference, and there's nothing that can stop running, or run twice on two servers.
+The price: a `GET` sometimes writes. And whoever looks straight into the database sees some orders as `placed` that aren't any more.
+
+**70. Orders that weren't collected are counted, and not kept as a number in the account.** A counter would have to go up, and down again when Ravi corrects a mistake. One day, it'd be wrong. "Allow again" marks the old ones as forgiven, so nothing is lost.
+
+**71. `/blocked-customers` is a list, and taking somebody off it is a `DELETE`.** That needs no new verbs. Whoever is on it follows from the orders.
+
+**72. Opening hours: one document with seven days, and a time zone from the settings.** The server may run anywhere, so its own clock doesn't count. The clock itself comes from outside (`now`), so tests can move it.
+Until a manager has set the hours, the café is closed: no by default, as with the roles. Rejected, for now: hours past midnight, two shifts, holidays. For a day off, Meera sets the day to `null`.
+
+**73. `GET /orders` has pages from the first day,** with a cursor. Adding them later would break every app that expects everything.
+
+**74. The phone number isn't checked.** That would need text messages, and an account for them. Staff see it if they have to call. It isn't in the customer's own answer: they know it, and what isn't sent can't leak.
+
+**75. No payment, so no-shows are possible.** That was decided with the owner: rules that fit a small town, instead of a payment provider. Anybody with two mail addresses can order twice.
+
+**76. One customer's orders stand in a queue** (`createQueues()`). The same order can arrive twice at once, and in between, a dish runs out. Without the queue, one answer was "ordered", and the other one "sold out".
+It only knows about this one program. With two servers, the unique indexes still guarantee one order, but this rare wrong answer would be possible again.
+
+**77. "Blocked" is checked before and after saving.** If the second order becomes "not collected" while a new one is being saved, the new one is taken back. Rejected: a transaction. It'd need a replica set, for this one case.
+
+**78. If a dish gets another name at the same price, the order is taken.** The answer has the name in it, and the customer can cancel until the kitchen accepts. Comparing names as well would refuse an order because of a corrected typing mistake.
+
+**79. The log is written by the program, not by the database.** If the line to the database breaks at the wrong moment, a change can be saved without a line in the log. A log that can't miss anything would have to be saved together with the change.
+
+**80. Independent review** by somebody who hadn't written the code: the example settings didn't start (`Asia/Kolkata` isn't in the list from `Intl.supportedValuesOf()`), a dish called `__proto__` got past the check, and three races between two looks at the database (76, 77, and "too early" at the counter).
+All fixed, with a test each. 78 and 79 are the two limits that we've kept.
+
+**81. 568 deliberate faults, all noticed by the tests** (140 of them new). Four of the new ones got through at first, three because the tests sent two requests at once and hoped. Now they decide themselves what happens when.

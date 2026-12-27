@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import { connect, explain } from '../src/database.ts';
 import { createAccounts } from '../src/accounts/accounts.ts';
 import { createMenuStore } from '../src/menu/store.ts';
+import { createHours } from '../src/hours/hours.ts';
+import { createOrders } from '../src/orders/orders.ts';
 import { createStaff } from '../src/staff/staff.ts';
 import { cable } from './cable.ts';
 import { ASHA, brokenAccounts, brokenMenu, browser, freshDatabase, onAtlas, serve } from './helpers.ts';
@@ -15,7 +17,11 @@ for (const trouble of ['cut', 'frozen'] as const) {
     const connection = await connect(line.url);
     t.after(() => connection.close());
     const parts = { connection, appUrl: 'http://localhost:3000', sendMail: async () => {}, later: (work: () => Promise<unknown>) => { work().catch(() => {}); } };
+    const now = () => new Date();
+    const hours = createHours({ connection, timeZone: 'Asia/Kolkata', now });
     const { send, port, errors } = await serve(t, {
+      hours,
+      orders: await createOrders({ connection, hours, now }),
       menu: await createMenuStore(connection),
       accounts: await createAccounts(parts),
       staff: createStaff(parts),
@@ -27,20 +33,21 @@ for (const trouble of ['cut', 'frozen'] as const) {
     const id = '0'.repeat(24);
     const tea = { name: 'tea', priceInPaise: 1, vegetarian: true, category: 'drinks' };
     const requests = [['/dishes'], ['/dishes?category=snacks'], ['/dishes?search=tea'], [`/dishes/${id}`], ['/categories'],
-      ['/dishes', 'POST', tea], [`/dishes/${id}`, 'PATCH', { priceInPaise: 2 }], [`/dishes/${id}`, 'DELETE'], ['/staff'],
+      ['/dishes', 'POST', tea], [`/dishes/${id}`, 'PATCH', { priceInPaise: 2 }], [`/dishes/${id}`, 'DELETE'], ['/staff'], ['/opening-hours'], ['/orders'], [`/orders/${id}`], ['/blocked-customers'], [`/blocked-customers/${id}`, 'DELETE'], [`/orders/${id}`, 'PATCH', { status: 'cooking' }],
       ['/login', 'POST', { email: ASHA.email, password: ASHA.password }], ['/signup', 'POST', { email: ASHA.email }], ['/password-reset', 'POST', { email: ASHA.email }],
       ['/signup/finish', 'POST', { token: 'x', name: 'Asha', password: ASHA.password }], ['/password-reset/finish', 'POST', { token: 'x', password: ASHA.password }]] as const;
     const answers = await Promise.all(requests.map(([path, method, body]) => send(path, method, body)));
     const visitor = browser(port);
     visitor.jar.cookie = 'session=x';
-    assert.equal((await visitor.get('/me')).status, 503); // not 401: that would log everybody out
+    const loggedIn = await Promise.all([visitor.get('/me'), visitor.post('/orders', {}, { 'idempotency-key': 'k' }), visitor.put('/opening-hours', {})]);
+    assert.deepEqual(loggedIn.map(({ status }) => status), [503, 503, 503]); // not 401: that would log everybody out
     assert.ok(Date.now() - asked < 10_000, `took ${Date.now() - asked} ms`);
     for (const res of answers) {
       assert.equal(res.status, 503);
       assert.equal(res.body.error.code, 'database_unavailable');
       assert.doesNotMatch(res.text, /127\.0\.0\.1|mongo/i); // no details for visitors
     }
-    assert.equal(errors.length, requests.length + 1); // but we want to know
+    assert.equal(errors.length, requests.length + 3); // but we want to know
     assert.equal((await send('/health')).status, 200);
     if (trouble === 'cut') assert.equal((await send('/dishes')).status, 503); // later, it fails in a different way
 
